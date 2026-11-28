@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation"
 import { getSafeRedirectPath } from "@/lib/safe-redirect"
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements"
 
 interface HomePageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
@@ -17,6 +18,6 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     redirect(`/auth/callback?${query.toString()}`)
   }
 
-  // 訪客直接跳轉到空間一覽頁面
-  redirect('/dashboard/spaces')
+  // 所有人進入系統先看公告
+  redirect(ANNOUNCEMENT_PATH)
 }

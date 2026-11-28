@@ -5,6 +5,7 @@ const publicPaths = [
   "/login",
   "/auth",
   "/reset-password",
+  "/dashboard/announcement",
   "/dashboard/spaces",
   "/dashboard/rules",
   "/dashboard/downloads",

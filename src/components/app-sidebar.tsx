@@ -16,6 +16,7 @@ import {
   LogIn,
   ShieldCheck,
   BarChart3,
+  Megaphone,
 } from "lucide-react";
 import {
   Sidebar,
@@ -47,6 +48,12 @@ import Image from "next/image";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const items = [
+  {
+    title: "公告",
+    url: "/dashboard/announcement",
+    icon: Megaphone,
+    highlight: false,
+  },
   {
     title: "借用規則",
     url: "/dashboard/rules",
