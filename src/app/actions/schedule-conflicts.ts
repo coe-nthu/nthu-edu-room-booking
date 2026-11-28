@@ -338,9 +338,19 @@ export async function resolveScheduleConflict(
     );
     if (overlaps.length > 0) return { ok: false, error: "替代空間此時段已有人借用" };
 
+    // A moved booking no longer belongs to its recurring request (that request
+    // is one room); keep pending steps with the request before detaching.
+    if (booking.status === "pending" && booking.recurrence_group_id) {
+      await handOverApprovalSteps(client, booking);
+    }
     const { error } = await client
       .from("bookings")
-      .update({ room_id: target.id })
+      .update({
+        room_id: target.id,
+        recurrence_group_id: null,
+        recurrence_frequency: null,
+        recurrence_until: null,
+      })
       .eq("id", booking.id)
       .in("status", ["pending", "approved"]);
     if (error?.code === "23P01") return { ok: false, error: "替代空間此時段已有人借用" };
@@ -350,10 +360,6 @@ export async function resolveScheduleConflict(
       // A pending member of a recurring request leaves the request: hand the
       // request's approval chain to another pending member first, then give
       // this booking its own chain for the new room.
-      if (booking.recurrence_group_id) {
-        await handOverApprovalSteps(client, booking);
-        await client.from("bookings").update({ recurrence_group_id: null }).eq("id", booking.id);
-      }
       await client.from("booking_approval_steps").delete().eq("booking_id", booking.id);
       try {
         await createApprovalSteps(client, booking.id, target.id);

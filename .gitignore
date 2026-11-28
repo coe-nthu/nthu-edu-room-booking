@@ -44,4 +44,5 @@ next-env.d.ts
 .cursor
 
 .codex
-.temp.mail-outbox
+.temp
+.mail-outbox
