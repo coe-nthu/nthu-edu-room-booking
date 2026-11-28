@@ -1,5 +1,9 @@
 "use server";
 
+import { z } from "zod";
+import { taipeiMidnight } from "@/lib/taipei-time";
+import type { UsageCell } from "@/lib/usage-matrix";
+
 import { createServiceClient } from "@/utils/supabase/service";
 import { requireAdmin as requireAdminContext } from "@/lib/server/auth";
 
@@ -69,4 +73,36 @@ export async function getRoomBookingStatisticsByDepartment(): Promise<
   }
 
   return data as DepartmentRoomBookingStatistic[];
+}
+
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/**
+ * Department × room usage between two Taiwan calendar dates (inclusive).
+ * Returns an error object instead of throwing so the message reaches the UI.
+ */
+export async function getRoomUsageMatrix(
+  from: string,
+  to: string,
+): Promise<{ ok: true; rows: UsageCell[] } | { ok: false; error: string }> {
+  const supabase = await requireAdmin();
+
+  const parsed = z.object({ from: dateSchema, to: dateSchema }).safeParse({ from, to });
+  if (!parsed.success || parsed.data.from > parsed.data.to) {
+    return { ok: false, error: "日期區間不正確" };
+  }
+
+  const [fy, fm, fd] = parsed.data.from.split("-").map(Number);
+  const [ty, tm, td] = parsed.data.to.split("-").map(Number);
+  const { data, error } = await supabase.rpc("admin_room_usage_matrix", {
+    p_from: taipeiMidnight(fy, fm, fd).toISOString(),
+    p_to: taipeiMidnight(ty, tm, td + 1).toISOString(),
+  });
+
+  if (error) {
+    console.error("Error fetching room usage matrix:", error);
+    return { ok: false, error: "讀取統計失敗" };
+  }
+
+  return { ok: true, rows: (data ?? []) as UsageCell[] };
 }

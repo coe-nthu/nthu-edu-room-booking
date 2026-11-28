@@ -5,6 +5,13 @@ import {
 } from "@/app/actions/admin-room-analytics";
 import { RoomAnalyticsDashboard } from "@/app/dashboard/admin/room-analytics/room-analytics-dashboard";
 import {
+  UsageMatrixSection,
+  type UsagePreset,
+} from "@/app/dashboard/admin/room-analytics/usage-matrix";
+import { createClient } from "@/utils/supabase/server";
+import { getCurrentSemester, type SemesterSetting } from "@/utils/semester";
+import { getTaipeiParts, toTaipeiDateString } from "@/lib/taipei-time";
+import {
   Activity,
   Building2,
   CalendarDays,
@@ -16,10 +23,46 @@ function getTopRoom(stats: RoomBookingStatistic[]) {
   return stats.find((stat) => stat.total_booking_count > 0) ?? null;
 }
 
+function daysAgo(days: number) {
+  return toTaipeiDateString(new Date(Date.now() - days * 24 * 60 * 60 * 1000));
+}
+
+async function getUsagePresets(): Promise<{
+  presets: UsagePreset[];
+  initial: { from: string; to: string };
+}> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("semester_settings")
+    .select("*")
+    .order("start_date", { ascending: true });
+  const semesters = (data ?? []) as SemesterSetting[];
+  const today = toTaipeiDateString(new Date());
+  const year = getTaipeiParts(new Date()).year;
+
+  const presets: UsagePreset[] = [];
+  const current = getCurrentSemester(semesters);
+  if (current) {
+    presets.push({
+      label: `本學期（${current.semester_name}）`,
+      from: current.start_date.slice(0, 10),
+      to: current.end_date.slice(0, 10),
+    });
+  }
+  presets.push(
+    { label: "近 30 天", from: daysAgo(30), to: today },
+    { label: "近 90 天", from: daysAgo(90), to: today },
+    { label: `${year} 年`, from: `${year}-01-01`, to: `${year}-12-31` },
+  );
+
+  return { presets, initial: { from: presets[0].from, to: presets[0].to } };
+}
+
 export default async function AdminRoomAnalyticsPage() {
-  const [stats, departmentRoomStats] = await Promise.all([
+  const [stats, departmentRoomStats, usage] = await Promise.all([
     getRoomBookingStatistics(),
     getRoomBookingStatisticsByDepartment(),
+    getUsagePresets(),
   ]);
   const totalBookings = stats.reduce(
     (total, stat) => total + stat.total_booking_count,
@@ -106,6 +149,8 @@ export default async function AdminRoomAnalyticsPage() {
           );
         })}
       </section>
+
+      <UsageMatrixSection presets={usage.presets} initial={usage.initial} />
 
       <RoomAnalyticsDashboard
         roomStats={stats}
