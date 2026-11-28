@@ -31,13 +31,21 @@ const announcementSchema = z.object({
 
 export type AnnouncementInput = z.infer<typeof announcementSchema>;
 
-function parseInput(input: unknown): AnnouncementInput {
+type ParseResult =
+  | { ok: true; values: AnnouncementInput }
+  | { ok: false; error: string };
+
+function parseInput(input: unknown): ParseResult {
   const result = announcementSchema.safeParse(input);
   if (!result.success) {
-    throw new Error(result.error.issues[0]?.message ?? "資料格式錯誤");
+    return { ok: false, error: result.error.issues[0]?.message ?? "資料格式錯誤" };
   }
-  return { ...result.data, body: result.data.body.trim() };
+  return { ok: true, values: { ...result.data, body: result.data.body.trim() } };
 }
+
+// Errors are returned (not thrown) so the admin sees the real message:
+// Next.js hides thrown server-action messages in production builds.
+export type AnnouncementResult = { ok: true } | { ok: false; error: string };
 
 const idSchema = z.string().uuid();
 
@@ -62,32 +70,47 @@ export async function getAnnouncements(): Promise<Announcement[]> {
   return sortAnnouncements((data ?? []) as Announcement[]);
 }
 
-export async function createAnnouncement(input: AnnouncementInput) {
+export async function createAnnouncement(
+  input: AnnouncementInput,
+): Promise<AnnouncementResult> {
   const { user } = await requireAdmin();
-  const values = parseInput(input);
+  const parsed = parseInput(input);
+  if (!parsed.ok) return parsed;
 
   const { error } = await createServiceClient()
     .from("announcements")
-    .insert({ ...values, created_by: user.id, updated_by: user.id });
+    .insert({ ...parsed.values, created_by: user.id, updated_by: user.id });
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.error("Error creating announcement:", error);
+    return { ok: false, error: "儲存失敗，請稍後再試" };
+  }
   revalidatePath(ANNOUNCEMENT_PATH);
+  return { ok: true };
 }
 
-export async function updateAnnouncement(id: string, input: AnnouncementInput) {
+export async function updateAnnouncement(
+  id: string,
+  input: AnnouncementInput,
+): Promise<AnnouncementResult> {
   const { user } = await requireAdmin();
-  const values = parseInput(input);
+  const parsed = parseInput(input);
+  if (!parsed.ok) return parsed;
 
   const { error } = await createServiceClient()
     .from("announcements")
-    .update({ ...values, updated_by: user.id })
+    .update({ ...parsed.values, updated_by: user.id })
     .eq("id", idSchema.parse(id));
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.error("Error updating announcement:", error);
+    return { ok: false, error: "儲存失敗，請稍後再試" };
+  }
   revalidatePath(ANNOUNCEMENT_PATH);
+  return { ok: true };
 }
 
-export async function deleteAnnouncement(id: string) {
+export async function deleteAnnouncement(id: string): Promise<AnnouncementResult> {
   await requireAdmin();
 
   const { error } = await createServiceClient()
@@ -95,6 +118,10 @@ export async function deleteAnnouncement(id: string) {
     .delete()
     .eq("id", idSchema.parse(id));
 
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.error("Error deleting announcement:", error);
+    return { ok: false, error: "刪除失敗，請稍後再試" };
+  }
   revalidatePath(ANNOUNCEMENT_PATH);
+  return { ok: true };
 }

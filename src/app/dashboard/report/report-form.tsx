@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 import { createMaintenanceRequest, uploadMaintenanceFile } from "@/app/actions/maintenance"
+import { TurnstileWidget, TURNSTILE_SITE_KEY } from "@/components/turnstile-widget"
 import Image from "next/image"
 
 const reportFormSchema = z.object({
@@ -53,6 +54,8 @@ const reportFormSchema = z.object({
 })
 
 type ReportFormProps = {
+  /** Anonymous visitors must pass the Turnstile bot check. */
+  requireBotCheck?: boolean
   defaultValues?: {
     applicant_name: string
     affiliation?: "student" | "teacher" | "staff"
@@ -68,8 +71,12 @@ type UploadedFile = {
   type: string
 }
 
-export function ReportForm({ defaultValues }: ReportFormProps) {
+export function ReportForm({ defaultValues, requireBotCheck = false }: ReportFormProps) {
   const router = useRouter()
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
+  const [turnstileReset, setTurnstileReset] = useState(0)
+  const handleTurnstileToken = useCallback((token: string | null) => setTurnstileToken(token), [])
+  const needsBotCheck = requireBotCheck && Boolean(TURNSTILE_SITE_KEY)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([])
   const [isUploading, setIsUploading] = useState(false)
@@ -136,7 +143,12 @@ export function ReportForm({ defaultValues }: ReportFormProps) {
         const formData = new FormData()
         formData.append('file', file)
 
-        const url = await uploadMaintenanceFile(formData)
+        const result = await uploadMaintenanceFile(formData)
+        if (!result.ok) {
+          toast.error(`${file.name}：${result.error}`)
+          continue
+        }
+        const url = result.data.url
         setUploadedFiles(prev => [...prev, {
           url,
           name: file.name,
@@ -161,14 +173,25 @@ export function ReportForm({ defaultValues }: ReportFormProps) {
   }
 
   async function onSubmit(values: z.infer<typeof reportFormSchema>) {
+    if (needsBotCheck && !turnstileToken) {
+      toast.error("請先完成下方的機器人驗證")
+      return
+    }
+
     setIsSubmitting(true)
     
     try {
-      await createMaintenanceRequest({
+      const result = await createMaintenanceRequest({
         ...values,
         occurrence_time: values.occurrence_time?.toISOString(),
         attachments: uploadedFiles.map(f => f.url),
+        turnstileToken,
       })
+      if (!result.ok) {
+        toast.error(result.error)
+        setTurnstileReset((n) => n + 1)
+        return
+      }
       
       toast.success("回報表單已送出，我們會盡快處理")
       form.reset()
@@ -177,6 +200,8 @@ export function ReportForm({ defaultValues }: ReportFormProps) {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "提交失敗"
       toast.error(message)
+      // Turnstile tokens are single-use; get a fresh one for the retry.
+      setTurnstileReset((n) => n + 1)
     } finally {
       setIsSubmitting(false)
     }
@@ -430,8 +455,18 @@ export function ReportForm({ defaultValues }: ReportFormProps) {
           </div>
         </div>
 
+        {requireBotCheck && (
+          <div className="flex justify-end">
+            <TurnstileWidget onToken={handleTurnstileToken} resetSignal={turnstileReset} />
+          </div>
+        )}
+
         <div className="flex justify-end pt-4">
-          <Button type="submit" size="lg" disabled={isSubmitting || isUploading}>
+          <Button
+            type="submit"
+            size="lg"
+            disabled={isSubmitting || isUploading || (needsBotCheck && !turnstileToken)}
+          >
             {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             送出回報 (Submit)
           </Button>

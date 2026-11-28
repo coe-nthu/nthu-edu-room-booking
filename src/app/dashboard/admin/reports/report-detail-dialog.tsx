@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner"
 import { Loader2, Download, ExternalLink, User, Phone, Mail, MapPin, Calendar, FileText, Eye, EyeOff } from "lucide-react"
 import Image from "next/image"
+import { NotificationHistory } from "./notification-history"
 
 type ReportDetailDialogProps = {
   request: MaintenanceRequest
@@ -65,6 +66,7 @@ export function ReportDetailDialog({
   const [newStatus, setNewStatus] = useState<string>(request.status)
   const [adminNotes, setAdminNotes] = useState<string>(request.admin_notes || "")
   const [isHidden, setIsHidden] = useState<boolean>(request.is_hidden || false)
+  const [historyRefresh, setHistoryRefresh] = useState(0)
 
   const handleUpdateStatus = async () => {
     if (newStatus === request.status && adminNotes === (request.admin_notes || "") && isHidden === request.is_hidden) {
@@ -80,7 +82,12 @@ export function ReportDetailDialog({
         adminNotes,
         isHidden
       )
-      toast.success("狀態已更新")
+      toast.success(
+        newStatus !== request.status && request.email
+          ? "狀態已更新，並已通知報修人"
+          : "狀態已更新"
+      )
+      setHistoryRefresh((n) => n + 1)
       onStatusUpdated()
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "更新失敗"
@@ -255,7 +262,16 @@ export function ReportDetailDialog({
                 onChange={(e) => setAdminNotes(e.target.value)}
                 className="min-h-[100px]"
               />
+              <p className="text-xs text-muted-foreground">
+                變更狀態時，系統會自動 email 通知報修人（含此備註）。
+              </p>
             </div>
+
+            <NotificationHistory
+              requestId={request.id}
+              refreshKey={historyRefresh}
+              hasEmail={Boolean(request.email)}
+            />
           </div>
         </div>
 

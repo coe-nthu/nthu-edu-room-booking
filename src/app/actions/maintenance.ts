@@ -3,7 +3,18 @@
 import { createClient } from "@/utils/supabase/server"
 import { createServiceClient } from "@/utils/supabase/service"
 import { revalidatePath } from "next/cache"
-import { Resend } from "resend"
+import { z } from "zod"
+import { getAuthContext, requireAdmin } from "@/lib/server/auth"
+import { consumeRateLimit, getClientIp } from "@/lib/server/rate-limit"
+import { verifyTurnstile } from "@/lib/server/turnstile"
+import {
+  notifyMaintenanceCreated,
+  notifyMaintenanceStatusChanged,
+} from "@/lib/server/maintenance-notifications"
+import {
+  MAINTENANCE_UPLOAD_MAX_BYTES,
+  detectAllowedFileType,
+} from "@/lib/maintenance-files"
 
 export type MaintenanceRequest = {
   id: string
@@ -34,126 +45,153 @@ export type CreateMaintenanceRequestInput = {
   occurrence_time?: string
   description: string
   attachments?: string[]
+  turnstileToken?: string | null
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
+const maintenanceStatusSchema = z.enum(["pending", "processing", "completed", "rejected"])
+
+const createMaintenanceSchema = z.object({
+  applicant_name: z.string().trim().min(1, "請輸入姓名").max(100),
+  affiliation: z.enum(["student", "teacher", "staff"]),
+  unit: z.string().trim().min(1, "請輸入所屬單位/系所").max(100),
+  phone: z.string().trim().min(1, "請輸入聯絡電話").max(30),
+  email: z.string().trim().email("請輸入有效的 E-mail").max(254),
+  location: z.string().trim().min(1, "請輸入發生地點").max(200),
+  occurrence_time: z.string().datetime().optional().nullable(),
+  description: z.string().trim().min(10, "問題描述至少需要 10 個字").max(5000),
+  attachments: z.array(z.string().url()).max(10).optional(),
+  turnstileToken: z.string().max(2048).optional().nullable(),
+})
+
+/** Only accept attachment URLs that point at this project's maintenance bucket. */
+function isOwnMaintenanceFileUrl(url: string) {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "")
+  if (!base) return false
+  const prefix = `${base}/storage/v1/object/public/maintenance-files/`
+  return url.startsWith(prefix) && !url.slice(prefix.length).includes("..")
 }
 
-async function sendMaintenanceCompletedEmail(request: MaintenanceRequest) {
-  const resendApiKey = process.env.RESEND_API_KEY
-  if (!resendApiKey || !request.email) {
-    return
-  }
-
-  try {
-    const resend = new Resend(resendApiKey)
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
-    const submittedAt = new Date(request.created_at).toLocaleString("zh-TW", {
-      timeZone: "Asia/Taipei",
-    })
-
-    await resend.emails.send({
-      from: "竹師教育學院空間借用與修繕系統 <no-reply@will-cheng.com>",
-      to: request.email,
-      subject: "您的報修案件已完成",
-      html: `
-        <h2>報修案件完成通知</h2>
-        <p>${escapeHtml(request.applicant_name)} 您好：</p>
-        <p>您提交的報修案件已由管理員更新為「已完成」。</p>
-        <ul>
-          <li><strong>報修地點：</strong>${escapeHtml(request.location)}</li>
-          <li><strong>提交時間：</strong>${escapeHtml(submittedAt)}</li>
-        </ul>
-        ${
-          request.admin_notes
-            ? `<p><strong>管理員備註：</strong></p><p style="white-space: pre-wrap;">${escapeHtml(request.admin_notes)}</p>`
-            : ""
-        }
-        <p>
-          <a href="${appUrl}/dashboard/report/records" style="display: inline-block; padding: 10px 20px; background-color: #0f172a; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;">查看報修紀錄</a>
-        </p>
-        <hr />
-        <p style="font-size: 12px; color: #666;">此信件由系統自動發送，請勿回覆。</p>
-      `,
-    })
-  } catch (emailError) {
-    console.error("Failed to send maintenance completed email:", emailError)
-  }
-}
+// Anonymous visitors: at most 5 reports and 20 uploads per hour per client.
+const ANON_REPORT_LIMIT = { limit: 5, windowSeconds: 3600 }
+const ANON_UPLOAD_LIMIT = { limit: 20, windowSeconds: 3600 }
 
 // Create a new maintenance request
-export async function createMaintenanceRequest(data: CreateMaintenanceRequestInput) {
-  const supabase = await createClient()
-  
-  const { data: { user } } = await supabase.auth.getUser()
-  
-  // Use service client if not logged in to bypass RLS
-  const db = user ? supabase : createServiceClient()
+export type ActionResult<T = undefined> =
+  | ({ ok: true } & (T extends undefined ? object : { data: T }))
+  | { ok: false; error: string }
 
-  const { error } = await db
+// Errors are returned (not thrown) so the message reaches the user: Next.js
+// hides thrown server-action messages in production builds.
+export async function createMaintenanceRequest(
+  data: CreateMaintenanceRequestInput,
+): Promise<ActionResult> {
+  const parsed = createMaintenanceSchema.safeParse(data)
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "資料格式錯誤" }
+  }
+  const input = parsed.data
+
+  const auth = await getAuthContext()
+  const user = auth?.user ?? null
+
+  if (!user) {
+    // Anonymous reports: bot check + rate limit (this form sends email).
+    const ip = await getClientIp()
+    if (!(await verifyTurnstile(input.turnstileToken, ip))) {
+      return { ok: false, error: "機器人驗證失敗，請重新整理頁面後再試" }
+    }
+    if (!(await consumeRateLimit("maintenance:create", ip, ANON_REPORT_LIMIT.limit, ANON_REPORT_LIMIT.windowSeconds))) {
+      return { ok: false, error: "送出次數過多，請稍後再試" }
+    }
+  }
+
+  const attachments = input.attachments ?? []
+  if (!attachments.every(isOwnMaintenanceFileUrl)) {
+    return { ok: false, error: "附件來源不正確，請重新上傳" }
+  }
+
+  // Logged-in users insert as themselves (RLS); visitors via the service role.
+  const db = user && auth ? auth.supabase : createServiceClient()
+
+  const { data: created, error } = await db
     .from('maintenance_requests')
     .insert({
       user_id: user?.id || null,
-      applicant_name: data.applicant_name,
-      affiliation: data.affiliation,
-      unit: data.unit,
-      phone: data.phone,
-      email: data.email,
-      location: data.location,
-      occurrence_time: data.occurrence_time || null,
-      description: data.description,
-      attachments: data.attachments || [],
+      applicant_name: input.applicant_name,
+      affiliation: input.affiliation,
+      unit: input.unit,
+      phone: input.phone,
+      email: input.email,
+      location: input.location,
+      occurrence_time: input.occurrence_time || null,
+      description: input.description,
+      attachments,
     })
+    .select('id, applicant_name, email, unit, location, description, status, admin_notes, created_at')
+    .single()
 
-  if (error) {
+  if (error || !created) {
     console.error('Error creating maintenance request:', error)
-    throw new Error("提交失敗，請稍後再試")
+    return { ok: false, error: "提交失敗，請稍後再試" }
   }
 
+  await notifyMaintenanceCreated(created)
+
   revalidatePath('/dashboard/report')
+  revalidatePath('/dashboard/report/records')
   revalidatePath('/dashboard/admin/reports')
+  return { ok: true }
 }
 
 // Upload file for maintenance request
-export async function uploadMaintenanceFile(formData: FormData): Promise<string> {
-  const supabase = await createClient()
-  
-  const { data: { user } } = await supabase.auth.getUser()
-  
-  const file = formData.get('file') as File
-  if (!file) {
-    throw new Error("請選擇檔案")
+export async function uploadMaintenanceFile(
+  formData: FormData,
+): Promise<ActionResult<{ url: string }>> {
+  const auth = await getAuthContext()
+  const user = auth?.user ?? null
+
+  const file = formData.get('file')
+  if (!(file instanceof File) || file.size === 0) {
+    return { ok: false, error: "請選擇檔案" }
+  }
+  if (file.size > MAINTENANCE_UPLOAD_MAX_BYTES) {
+    return { ok: false, error: "檔案超過 10MB 限制" }
   }
 
-  // Generate unique filename
-  const fileExt = file.name.split('.').pop()
-  // If no user, use 'anonymous' folder
-  const folder = user?.id || 'anonymous'
-  const fileName = `${folder}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`
+  if (!user) {
+    const ip = await getClientIp()
+    if (!(await consumeRateLimit("maintenance:upload", ip, ANON_UPLOAD_LIMIT.limit, ANON_UPLOAD_LIMIT.windowSeconds))) {
+      return { ok: false, error: "上傳次數過多，請稍後再試" }
+    }
+  }
 
-  // Use service client if not logged in to bypass RLS
-  const storageClient = user ? supabase : createServiceClient()
+  // Trust the file's actual bytes, not its name or declared type.
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const detected = detectAllowedFileType(bytes)
+  if (!detected) {
+    return { ok: false, error: "僅接受 JPG、PNG、GIF、WebP 圖片或 PDF 檔" }
+  }
+
+  const folder = user?.id || 'anonymous'
+  const fileName = `${folder}/${Date.now()}-${crypto.randomUUID()}.${detected.ext}`
+
+  // Logged-in users upload as themselves; visitors via the service role.
+  const storageClient = user && auth ? auth.supabase : createServiceClient()
 
   const { error } = await storageClient.storage
     .from('maintenance-files')
-    .upload(fileName, file)
+    .upload(fileName, bytes, { contentType: detected.mime, upsert: false })
 
   if (error) {
     console.error('Error uploading file:', error)
-    throw new Error("檔案上傳失敗")
+    return { ok: false, error: "檔案上傳失敗" }
   }
 
   const { data: { publicUrl } } = storageClient.storage
     .from('maintenance-files')
     .getPublicUrl(fileName)
 
-  return publicUrl
+  return { ok: true, data: { url: publicUrl } }
 }
 
 // Get all maintenance requests (admin only)
@@ -222,33 +260,17 @@ export async function getUserMaintenanceRequests(): Promise<MaintenanceRequest[]
 
 // Update maintenance request status (admin only)
 export async function updateMaintenanceStatus(
-  id: string, 
+  id: string,
   status: 'pending' | 'processing' | 'completed' | 'rejected',
   adminNotes?: string,
   isHidden?: boolean
 ) {
-  const supabase = await createClient()
-  
-  const { data: { user } } = await supabase.auth.getUser()
-  
-  if (!user) {
-    throw new Error("請先登入")
-  }
-
-  // Check if user is admin
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single()
-
-  if (profile?.role !== 'admin') {
-    throw new Error("權限不足")
-  }
+  const { supabase } = await requireAdmin()
+  const nextStatus = maintenanceStatusSchema.parse(status)
 
   const { data: existingRequest, error: existingError } = await supabase
     .from('maintenance_requests')
-    .select('*')
+    .select('id, status')
     .eq('id', id)
     .single()
 
@@ -257,9 +279,9 @@ export async function updateMaintenanceStatus(
     throw new Error("找不到報修案件")
   }
 
-  const updateData: { status: string; admin_notes?: string; is_hidden?: boolean } = { status }
+  const updateData: { status: string; admin_notes?: string; is_hidden?: boolean } = { status: nextStatus }
   if (adminNotes !== undefined) {
-    updateData.admin_notes = adminNotes
+    updateData.admin_notes = adminNotes.slice(0, 5000)
   }
   if (isHidden !== undefined) {
     updateData.is_hidden = isHidden
@@ -269,23 +291,47 @@ export async function updateMaintenanceStatus(
     .from('maintenance_requests')
     .update(updateData)
     .eq('id', id)
-    .select('*')
+    .select('id, applicant_name, email, unit, location, description, status, admin_notes, created_at')
     .single()
 
-  if (error) {
+  if (error || !updatedRequest) {
     console.error('Error updating maintenance request:', error)
     throw new Error("更新失敗")
   }
 
-  if (
-    existingRequest.status !== 'completed' &&
-    updatedRequest.status === 'completed'
-  ) {
-    await sendMaintenanceCompletedEmail(updatedRequest as MaintenanceRequest)
+  // 需求 8: every stage change is emailed to the reporter.
+  if (existingRequest.status !== updatedRequest.status) {
+    await notifyMaintenanceStatusChanged(updatedRequest)
   }
 
   revalidatePath('/dashboard/admin/reports')
   revalidatePath('/dashboard/report/records')
+}
+
+export type MaintenanceNotification = {
+  id: string
+  event: string
+  recipient_kind: 'reporter' | 'admin'
+  recipient: string
+  status: 'sending' | 'sent' | 'failed' | 'skipped'
+  error: string | null
+  created_at: string
+}
+
+// Notification history for one request (admin only)
+export async function getMaintenanceNotifications(requestId: string): Promise<MaintenanceNotification[]> {
+  const { supabase } = await requireAdmin()
+  const { data, error } = await supabase
+    .from('maintenance_notifications')
+    .select('id, event, recipient_kind, recipient, status, error, created_at')
+    .eq('request_id', requestId)
+    .order('created_at', { ascending: true })
+
+  if (error) {
+    console.error('Error fetching maintenance notifications:', error)
+    return []
+  }
+  return data as MaintenanceNotification[]
 }
 
 // Get single maintenance request by ID

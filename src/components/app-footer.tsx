@@ -3,6 +3,10 @@
 import Link from "next/link"
 import Image from "next/image"
 import { Separator } from "@/components/ui/separator"
+
+// Set NEXT_PUBLIC_CONTACT_EMAIL to the college's own support address.
+const SUPPORT_EMAIL =
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL || "nthu-edu-it@will-cheng.com"
 import { usePathname } from "next/navigation"
 
 export function AppFooter() {
@@ -117,7 +121,7 @@ export function AppFooter() {
                   <ul className="space-y-2 text-sm">
                     <li>
                       <a
-                        href="mailto:nthu-edu-it@will-cheng.com?subject=系統問題回報"
+                        href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("系統問題回報")}`}
                         className="text-muted-foreground hover:text-foreground hover:underline transition-colors"
                       >
                         系統問題回報

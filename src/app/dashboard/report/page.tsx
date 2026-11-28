@@ -37,12 +37,15 @@ export default async function ReportPage() {
     unit: "",
   }
 
+  let isLoggedIn = false
+
   // Pre-fill user info if logged in
   if (shouldCheckUser) {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
 
     if (user) {
+      isLoggedIn = true
       const supabaseAdmin = createServiceClient()
       const { data: profile } = await supabaseAdmin
         .from('profiles')
@@ -109,7 +112,7 @@ export default async function ReportPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <ReportForm defaultValues={defaultValues} />
+          <ReportForm defaultValues={defaultValues} requireBotCheck={!isLoggedIn} />
         </CardContent>
       </Card>
     </div>

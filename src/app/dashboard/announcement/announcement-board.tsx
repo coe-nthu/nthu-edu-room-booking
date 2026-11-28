@@ -99,13 +99,14 @@ export function AnnouncementBoard({
     }
     startTransition(async () => {
       try {
-        if (editing) {
-          await updateAnnouncement(editing.id, draft);
-          toast.success("公告已更新");
-        } else {
-          await createAnnouncement(draft);
-          toast.success("公告已發布");
+        const result = editing
+          ? await updateAnnouncement(editing.id, draft)
+          : await createAnnouncement(draft);
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
         }
+        toast.success(editing ? "公告已更新" : "公告已儲存");
         setIsFormOpen(false);
         router.refresh();
       } catch (error) {
@@ -119,7 +120,11 @@ export function AnnouncementBoard({
     const target = deleting;
     startTransition(async () => {
       try {
-        await deleteAnnouncement(target.id);
+        const result = await deleteAnnouncement(target.id);
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
+        }
         toast.success("公告已刪除");
         setDeleting(null);
         router.refresh();
