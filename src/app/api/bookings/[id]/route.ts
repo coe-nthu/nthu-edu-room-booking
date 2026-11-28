@@ -1,14 +1,14 @@
-import { createClient } from "@/utils/supabase/server";
+import { createServiceClient } from "@/utils/supabase/service";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  isSameDay,
-  isDateWithin4Months,
-  isDateInLockedPeriod,
-  isDateInSemester,
-  type SemesterSetting,
-} from "@/utils/semester";
+import type { SemesterSetting } from "@/utils/semester";
 import { canAccessRoom } from "@/lib/rooms";
+import { getBookingValidationError } from "@/lib/booking-validation";
+import { authErrorStatus, requireApprovedUser } from "@/lib/server/auth";
+import {
+  createApprovalSteps,
+  findOverlappingBookings,
+} from "@/lib/server/booking-workflow";
 
 const updateBookingSchema = z.object({
   roomId: z.string().uuid(),
@@ -17,40 +17,25 @@ const updateBookingSchema = z.object({
   purpose: z.string().min(1),
 });
 
-type UnavailablePeriod = {
-  day: number;
-  start: string;
-  end: string;
-};
-
 export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
     const { id } = await params;
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const { user, isAdmin } = await requireApprovedUser();
+    const db = createServiceClient();
 
     // Check if booking exists and belongs to user
-    const { data: existingBooking, error: fetchError } = await supabase
+    const { data: existingBooking } = await db
       .from("bookings")
-      .select("id, user_id, status")
+      .select("id, user_id, status, room_id, recurrence_group_id")
       .eq("id", id)
-      .single();
+      .maybeSingle();
 
-    if (fetchError || !existingBooking) {
+    if (!existingBooking || existingBooking.user_id !== user.id) {
+      // Do not reveal whether someone else's booking exists.
       return NextResponse.json({ error: "預約不存在" }, { status: 404 });
-    }
-
-    if (existingBooking.user_id !== user.id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     // Only allow editing pending bookings
@@ -63,39 +48,24 @@ export async function PUT(
 
     const json = await request.json();
     const body = updateBookingSchema.parse(json);
+    const roomChanged = body.roomId !== existingBooking.room_id;
 
-    const startTime = new Date(body.startTime);
-    const endTime = new Date(body.endTime);
-
-    if (startTime >= endTime) {
+    // Approval steps of a recurring request hang off its first booking, so a
+    // single occurrence cannot move to a different room on its own.
+    if (roomChanged && existingBooking.recurrence_group_id) {
       return NextResponse.json(
-        { error: "結束時間必須晚於開始時間" },
+        { error: "週期性預約無法單筆更換空間，請取消後重新申請" },
         { status: 400 },
       );
     }
 
-    if (!isSameDay(startTime, endTime)) {
-      return NextResponse.json(
-        { error: "每次預約僅能借用單日，不能跨日連續借用" },
-        { status: 400 },
-      );
-    }
-
-    // Fetch user profile for role check
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-
-    const isAdmin = profile?.role === "admin";
-
-    // Fetch room info first (need room_type for semester lock check)
-    const { data: room } = await supabase
+    const { data: room } = await db
       .from("rooms")
-      .select("unavailable_periods, room_type, is_active, admin_only")
+      .select(
+        "unavailable_periods, room_type, is_active, allow_noon, admin_only",
+      )
       .eq("id", body.roomId)
-      .single();
+      .maybeSingle();
 
     if (!room) {
       return NextResponse.json({ error: "空間不存在" }, { status: 404 });
@@ -112,107 +82,37 @@ export async function PUT(
       return NextResponse.json({ error: "此空間已停用" }, { status: 400 });
     }
 
-    const isMeetingRoom = room.room_type === "Meeting";
-
-    // Fetch semester settings
-    const { data: semesterData } = await supabase
+    const { data: semesterData } = await db
       .from("semester_settings")
       .select("*")
       .order("start_date", { ascending: true });
 
     const semesters: SemesterSetting[] = semesterData || [];
 
-    // Check restrictions for non-admins
-    if (!isAdmin) {
-      const today = new Date();
-      const minDate = new Date();
-      minDate.setDate(today.getDate() + 7);
-      minDate.setHours(0, 0, 0, 0);
-
-      if (startTime < minDate) {
-        return NextResponse.json(
-          { error: "一般使用者需於 7 天前申請" },
-          { status: 400 },
-        );
-      }
-
-      if (!isDateWithin4Months(startTime)) {
-        return NextResponse.json(
-          { error: "一般使用者僅能借用未來 4 個月內的日期" },
-          { status: 400 },
-        );
-      }
-
-      // Check semester lock (skip for Meeting rooms)
-      if (!isMeetingRoom && isDateInLockedPeriod(startTime, semesters, false)) {
-        return NextResponse.json(
-          { error: "下學期課表尚未確認，暫不開放預約" },
-          { status: 400 },
-        );
-      }
+    // Same rules as creating a booking (incl. the lunch-break rule).
+    const validationError = getBookingValidationError(
+      { startTime: body.startTime, endTime: body.endTime },
+      room,
+      semesters,
+      isAdmin,
+    );
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
-    // Check unavailable periods
+    const overlaps = await findOverlappingBookings(
+      db,
+      body.roomId,
+      [{ startTime: body.startTime, endTime: body.endTime }],
+      { id: user.id, isAdmin },
+      id,
+    );
 
-    if (room.unavailable_periods && Array.isArray(room.unavailable_periods)) {
-      // Check if the booking date falls within any semester
-      const isInSemester = semesters.some((semester) =>
-        isDateInSemester(startTime, semester),
-      );
-
-      if (isInSemester) {
-        const periods = room.unavailable_periods as UnavailablePeriod[];
-        const twStart = new Date(startTime.getTime() + 8 * 60 * 60 * 1000);
-        const twEnd = new Date(endTime.getTime() + 8 * 60 * 60 * 1000);
-        const bookingDay = twStart.getUTCDay();
-
-        const bookingStartMins =
-          twStart.getUTCHours() * 60 + twStart.getUTCMinutes();
-        const bookingEndMins = twEnd.getUTCHours() * 60 + twEnd.getUTCMinutes();
-
-        for (const period of periods) {
-          if (period.day === bookingDay) {
-            const [pStartH, pStartM] = period.start.split(":").map(Number);
-            const [pEndH, pEndM] = period.end.split(":").map(Number);
-
-            const periodStartMins = pStartH * 60 + pStartM;
-            const periodEndMins = pEndH * 60 + pEndM;
-
-            if (
-              Math.max(bookingStartMins, periodStartMins) <
-              Math.min(bookingEndMins, periodEndMins)
-            ) {
-              return NextResponse.json(
-                { error: `此時段 (${period.start}-${period.end}) 不開放借用` },
-                { status: 400 },
-              );
-            }
-          }
-        }
-      }
-    }
-
-    // Check for overlapping bookings (excluding current booking)
-    const { data: overlaps, error: overlapError } = await supabase
-      .from("bookings")
-      .select("id")
-      .eq("room_id", body.roomId)
-      .neq("id", id)
-      .in("status", ["pending", "approved"])
-      .filter("start_time", "lt", body.endTime)
-      .filter("end_time", "gt", body.startTime);
-
-    if (overlapError) {
-      console.error(overlapError);
-      return NextResponse.json({ error: "系統錯誤" }, { status: 500 });
-    }
-
-    if (overlaps && overlaps.length > 0) {
+    if (overlaps.length > 0) {
       return NextResponse.json({ error: "該時段已被預約" }, { status: 409 });
     }
 
-    // Update booking
-    const { data: updatedBooking, error: updateError } = await supabase
+    const { data: updatedBooking, error: updateError } = await db
       .from("bookings")
       .update({
         room_id: body.roomId,
@@ -222,16 +122,42 @@ export async function PUT(
         status: "pending", // Reset to pending after edit
       })
       .eq("id", id)
+      .eq("user_id", user.id)
+      .eq("status", "pending")
       .select()
-      .single();
+      .maybeSingle();
 
-    if (updateError) {
+    if (updateError || !updatedBooking) {
       console.error(updateError);
       return NextResponse.json({ error: "更新預約失敗" }, { status: 500 });
     }
 
+    // Moving to another room means a different approval chain.
+    if (roomChanged) {
+      const { error: deleteStepsError } = await db
+        .from("booking_approval_steps")
+        .delete()
+        .eq("booking_id", id);
+      if (deleteStepsError) console.error(deleteStepsError);
+
+      if (!isAdmin) {
+        try {
+          await createApprovalSteps(db, id, body.roomId);
+        } catch (err) {
+          console.error("Error re-creating approval steps:", err);
+        }
+      }
+    }
+
     return NextResponse.json(updatedBooking);
   } catch (error) {
+    const status = authErrorStatus(error);
+    if (status) {
+      return NextResponse.json(
+        { error: (error as Error).message },
+        { status },
+      );
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: "無效的資料格式" }, { status: 400 });
     }

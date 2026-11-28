@@ -102,18 +102,17 @@ export default function ProfilePage() {
 
     setIsSaving(true)
 
+    // The profile row is created by the signup trigger; users may only
+    // update their own non-privileged fields.
     const { error } = await supabase
       .from("profiles")
-      .upsert(
-        {
-          id: user.id,
-          full_name: profile.full_name || null,
-          phone: profile.phone || null,
-          department_id: profile.department_id ?? null,
-          user_type: profile.user_type || null,
-        },
-        { onConflict: "id" }
-      )
+      .update({
+        full_name: profile.full_name || null,
+        phone: profile.phone || null,
+        department_id: profile.department_id ?? null,
+        user_type: profile.user_type || null,
+      })
+      .eq("id", user.id)
 
     setIsSaving(false)
 

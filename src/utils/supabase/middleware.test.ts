@@ -43,35 +43,11 @@ describe("updateSession", () => {
     expect(response.headers.get("location")).toBe("https://example.com/login");
   });
 
-  it("uses cached auth status instead of querying the profile", async () => {
-    const fromMock = vi.fn();
-    createServerClientMock.mockReturnValue({
-      auth: {
-        getUser: vi
-          .fn()
-          .mockResolvedValue({ data: { user: { id: "user-1" } } }),
-      },
-      from: fromMock,
-    });
-    const cachedStatus = encodeURIComponent(
-      JSON.stringify({ userId: "user-1", isApproved: true, isAdmin: false }),
-    );
-    const { updateSession } = await import("@/utils/supabase/middleware");
-
-    const response = await updateSession(
-      request("/dashboard", `user_auth_status=${cachedStatus}`),
-    );
-
-    expect(response.status).toBe(200);
-    expect(fromMock).not.toHaveBeenCalled();
-  });
-
-  it("ignores cached pending status and fetches the latest profile", async () => {
-    const singleMock = vi.fn().mockResolvedValue({
-      data: { is_approved: true, role: "user" },
-      error: null,
-    });
-    const eqMock = vi.fn().mockReturnValue({ single: singleMock });
+  function mockSignedIn(profile: { is_approved: boolean; role: string } | null) {
+    const maybeSingleMock = vi
+      .fn()
+      .mockResolvedValue({ data: profile, error: null });
+    const eqMock = vi.fn().mockReturnValue({ maybeSingle: maybeSingleMock });
     const selectMock = vi.fn().mockReturnValue({ eq: eqMock });
     const fromMock = vi.fn().mockReturnValue({ select: selectMock });
     createServerClientMock.mockReturnValue({
@@ -82,18 +58,63 @@ describe("updateSession", () => {
       },
       from: fromMock,
     });
-    const cachedStatus = encodeURIComponent(
-      JSON.stringify({ userId: "user-1", isApproved: false, isAdmin: false }),
+    return { fromMock, selectMock, eqMock };
+  }
+
+  it("ignores a forged user_auth_status cookie and always reads the profile (APP-01)", async () => {
+    const { fromMock, selectMock, eqMock } = mockSignedIn({
+      is_approved: false,
+      role: "user",
+    });
+    const forged = encodeURIComponent(
+      JSON.stringify({ userId: "user-1", isApproved: true, isAdmin: true }),
     );
     const { updateSession } = await import("@/utils/supabase/middleware");
 
     const response = await updateSession(
-      request("/dashboard", `user_auth_status=${cachedStatus}`),
+      request("/dashboard/my-bookings", `user_auth_status=${forged}`),
     );
 
-    expect(response.status).toBe(200);
     expect(fromMock).toHaveBeenCalledWith("profiles");
     expect(selectMock).toHaveBeenCalledWith("is_approved, role");
     expect(eqMock).toHaveBeenCalledWith("id", "user-1");
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(
+      "https://example.com/approval-pending",
+    );
+  });
+
+  it("lets approved users into protected pages", async () => {
+    mockSignedIn({ is_approved: true, role: "user" });
+    const { updateSession } = await import("@/utils/supabase/middleware");
+
+    const response = await updateSession(request("/dashboard/my-bookings"));
+
+    expect(response.status).toBe(200);
+  });
+
+  it("keeps non-admins out of admin pages but lets approvers review", async () => {
+    mockSignedIn({ is_approved: true, role: "user" });
+    const { updateSession } = await import("@/utils/supabase/middleware");
+
+    const adminPage = await updateSession(request("/dashboard/admin/users"));
+    expect(adminPage.status).toBe(307);
+    expect(adminPage.headers.get("location")).toBe(
+      "https://example.com/dashboard",
+    );
+
+    const reviewPage = await updateSession(
+      request("/dashboard/admin/approver-review"),
+    );
+    expect(reviewPage.status).toBe(200);
+  });
+
+  it("lets admins into admin pages", async () => {
+    mockSignedIn({ is_approved: true, role: "admin" });
+    const { updateSession } = await import("@/utils/supabase/middleware");
+
+    const response = await updateSession(request("/dashboard/admin/users"));
+
+    expect(response.status).toBe(200);
   });
 });

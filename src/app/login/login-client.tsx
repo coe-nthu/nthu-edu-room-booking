@@ -38,7 +38,7 @@ import {
   Mail,
   Search,
 } from "lucide-react";
-import { checkUserExists } from "@/app/actions/auth";
+import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { cn } from "@/lib/utils";
 
 type Department = {
@@ -112,7 +112,7 @@ export default function LoginClient({
     } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_IN") {
         const params = new URLSearchParams(window.location.search);
-        const next = params.get("next") || "/dashboard";
+        const next = getSafeRedirectPath(params.get("next"));
         router.push(next);
       }
     });
@@ -185,7 +185,7 @@ export default function LoginClient({
   const getRedirectUrl = () => {
     if (typeof window === "undefined") return "";
     const params = new URLSearchParams(window.location.search);
-    const next = params.get("next") || "/dashboard";
+    const next = getSafeRedirectPath(params.get("next"));
     return `${origin}/auth/callback?next=${encodeURIComponent(next)}`;
   };
 
@@ -207,14 +207,8 @@ export default function LoginClient({
           errorMessage.includes("invalid login credentials") ||
           errorMessage.includes("invalid_credentials")
         ) {
-          // 嘗試檢查帳號是否存在
-          const userExists = await checkUserExists(signInEmail);
-
-          if (!userExists) {
-            toast.error("此帳號不存在，請確認電子郵件地址是否正確");
-          } else {
-            toast.error("密碼錯誤，請重新輸入");
-          }
+          // 不透露帳號是否存在（避免帳號列舉）
+          toast.error("電子郵件或密碼錯誤，請重新輸入");
         } else if (
           errorMessage.includes("email not confirmed") ||
           errorMessage.includes("email_not_confirmed")

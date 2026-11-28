@@ -1,6 +1,7 @@
 "use server";
 
-import { createClient } from "@/utils/supabase/server";
+import { createServiceClient } from "@/utils/supabase/service";
+import { requireAdmin as requireAdminContext } from "@/lib/server/auth";
 
 export type RoomBookingStatistic = {
   room_id: string;
@@ -24,27 +25,11 @@ export type DepartmentRoomBookingStatistic = RoomBookingStatistic & {
   department_name: string;
 };
 
+// The statistics views are readable by the service role only; check the
+// caller is an admin first.
 async function requireAdmin() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    throw new Error("Unauthorized");
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-
-  if (profile?.role !== "admin") {
-    throw new Error("Forbidden: Admin access required");
-  }
-
-  return supabase;
+  await requireAdminContext();
+  return createServiceClient();
 }
 
 export async function getRoomBookingStatistics(): Promise<

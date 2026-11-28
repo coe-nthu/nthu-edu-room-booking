@@ -2,12 +2,13 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { getSafeRedirectPath } from "@/lib/safe-redirect";
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
   const type = requestUrl.searchParams.get("type");
-  const next = requestUrl.searchParams.get("next") || "/dashboard";
+  const next = getSafeRedirectPath(requestUrl.searchParams.get("next"));
   const authErrorCode = requestUrl.searchParams.get("error_code");
   const authError = requestUrl.searchParams.get("error");
 
