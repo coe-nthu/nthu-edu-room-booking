@@ -197,7 +197,7 @@ export function UsageMatrixSection({
                         className="px-3 py-2 text-right tabular-nums"
                         style={
                           value
-                            ? { backgroundColor: `color-mix(in oklab, var(--primary) ${Math.round((value / maxCell) * 30)}%, transparent)` }
+                            ? { backgroundColor: `color-mix(in oklab, var(--primary) ${Math.round(4 + (value / maxCell) * 14)}%, transparent)` }
                             : undefined
                         }
                       >
