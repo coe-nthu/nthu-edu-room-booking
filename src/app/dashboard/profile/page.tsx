@@ -210,7 +210,10 @@ export default function ProfilePage() {
                   <SelectItem value="teacher">{USER_TYPE_LABELS.teacher}</SelectItem>
                   <SelectItem value="staff">{USER_TYPE_LABELS.staff}</SelectItem>
                   <SelectItem value="assistant">{USER_TYPE_LABELS.assistant}</SelectItem>
-                  <SelectItem value="student">{USER_TYPE_LABELS.student}</SelectItem>
+                  {/* 學生身分已停止開放註冊；既有學生帳號保留原身分顯示 */}
+                  {profile.user_type === "student" && (
+                    <SelectItem value="student">{USER_TYPE_LABELS.student}</SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>

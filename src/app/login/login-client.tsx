@@ -37,6 +37,7 @@ import {
   ArrowLeft,
   Mail,
   Search,
+  Info,
 } from "lucide-react";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { cn } from "@/lib/utils";
@@ -81,9 +82,8 @@ export default function LoginClient({
   const [isDepartmentOpen, setIsDepartmentOpen] = useState(false);
   const [departmentSearch, setDepartmentSearch] = useState("");
   const [signUpUserType, setSignUpUserType] = useState<
-    "teacher" | "staff" | "assistant" | "student" | ""
+    "teacher" | "staff" | "assistant" | ""
   >("");
-  const [signUpSupervisor, setSignUpSupervisor] = useState("");
   const [isSigningUp, setIsSigningUp] = useState(false);
   const [showSignUpPassword, setShowSignUpPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -265,12 +265,6 @@ export default function LoginClient({
       return;
     }
 
-    // 如果是學生，必須填寫上司老師
-    if (signUpUserType === "student" && !signUpSupervisor.trim()) {
-      toast.error("學生身份需填寫上司老師");
-      return;
-    }
-
     if (signUpPassword !== confirmPassword) {
       toast.error("兩次輸入的密碼不一致");
       return;
@@ -291,8 +285,6 @@ export default function LoginClient({
               ? Number(signUpDepartmentId)
               : null,
             user_type: signUpUserType,
-            supervisor_name:
-              signUpUserType === "student" ? signUpSupervisor : null,
           },
         },
       });
@@ -429,6 +421,15 @@ export default function LoginClient({
               </form>
             ) : (
               <form onSubmit={handleSignUp} className="space-y-4">
+                <div
+                  role="note"
+                  className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+                >
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p>
+                    本系統<strong>僅限院內教師、專任行政同仁</strong>註冊帳號。
+                  </p>
+                </div>
                 <div className="space-y-2">
                   <Label htmlFor="signup-email">
                     電子郵件 <span className="text-red-500">*</span>
@@ -560,9 +561,9 @@ export default function LoginClient({
                   </Label>
                   <Select
                     value={signUpUserType}
-                    onValueChange={(
-                      value: "teacher" | "staff" | "assistant" | "student",
-                    ) => setSignUpUserType(value)}
+                    onValueChange={(value: "teacher" | "staff" | "assistant") =>
+                      setSignUpUserType(value)
+                    }
                   >
                     <SelectTrigger id="signup-user-type">
                       <SelectValue placeholder="請選擇身份別" />
@@ -571,25 +572,9 @@ export default function LoginClient({
                       <SelectItem value="teacher">教師</SelectItem>
                       <SelectItem value="staff">職員</SelectItem>
                       <SelectItem value="assistant">助理</SelectItem>
-                      <SelectItem value="student">學生</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                {signUpUserType === "student" && (
-                  <div className="space-y-2">
-                    <Label htmlFor="signup-supervisor">
-                      上司老師 <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="signup-supervisor"
-                      type="text"
-                      placeholder="請輸入上司老師姓名"
-                      value={signUpSupervisor}
-                      onChange={(e) => setSignUpSupervisor(e.target.value)}
-                      required
-                    />
-                  </div>
-                )}
                 <div className="space-y-2">
                   <Label htmlFor="signup-password">
                     密碼 <span className="text-red-500">*</span>

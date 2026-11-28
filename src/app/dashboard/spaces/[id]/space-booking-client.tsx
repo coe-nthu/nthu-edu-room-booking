@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
+import { Linkify } from "@/components/linkify";
 import { Users, Layers, ArrowLeft, StickyNote } from "lucide-react";
 
 type SpaceBookingClientProps = {
@@ -64,6 +65,23 @@ export function SpaceBookingClient({
               </div>
             </div>
           </div>
+          {/* 空間備註：放在照片與預約表單之前，借用前先看到 */}
+          {room.admin_note?.trim() && (
+            <section
+              aria-labelledby="room-admin-note"
+              className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
+            >
+              <h3
+                id="room-admin-note"
+                className="mb-2 flex items-center gap-2 font-semibold"
+              >
+                <StickyNote className="h-4 w-4" />
+                空間備註
+              </h3>
+              <Linkify text={room.admin_note} />
+            </section>
+          )}
+
           {/* Image & Basic Info */}
           <RoomImageGallery room={room} />
 
@@ -77,20 +95,6 @@ export function SpaceBookingClient({
               onChange={setSelectedSlot}
             />
           </div>
-
-          <Separator className="my-4" />
-
-          {room.admin_note?.trim() && (
-            <div className="space-y-2">
-              <h3 className="flex items-center gap-2 font-semibold">
-                <StickyNote className="h-4 w-4 text-muted-foreground" />
-                空間備註
-              </h3>
-              <div className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
-                <p className="whitespace-pre-wrap">{room.admin_note}</p>
-              </div>
-            </div>
-          )}
 
           <Separator className="my-4" />
 

@@ -4,6 +4,7 @@ import { createClient } from "@/utils/supabase/server";
 import { createServiceClient } from "@/utils/supabase/service";
 import { revalidatePath } from "next/cache";
 import { Room } from "@/utils/supabase/queries";
+import { ROOM_ADMIN_NOTE_MAX_LENGTH } from "@/lib/rooms";
 import {
   getPrimaryRoomImage,
   getRoomImageStoragePath,
@@ -34,8 +35,8 @@ async function requireAdmin() {
 
 function normalizeRoomAdminNote(value: string | null | undefined) {
   const note = value?.trim() || null;
-  if (note && note.length > 200) {
-    throw new Error("空間備註最多 200 字");
+  if (note && note.length > ROOM_ADMIN_NOTE_MAX_LENGTH) {
+    throw new Error(`空間備註最多 ${ROOM_ADMIN_NOTE_MAX_LENGTH} 字`);
   }
 
   return note;

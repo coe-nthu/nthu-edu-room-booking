@@ -73,3 +73,6 @@ export function canAccessRoom(
 ) {
   return isAdmin ? canAdminAccessRoom(room) : canUserAccessRoom(room);
 }
+
+/** Maximum length of the admin-written room note (links make notes long). */
+export const ROOM_ADMIN_NOTE_MAX_LENGTH = 1000;

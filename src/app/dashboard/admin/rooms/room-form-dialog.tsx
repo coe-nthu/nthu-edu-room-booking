@@ -38,6 +38,7 @@ import {
   uploadRoomImage,
 } from "@/app/actions/admin-rooms"
 import { RoomAvailabilityTable, UnavailablePeriod } from "./room-availability-table"
+import { ROOM_ADMIN_NOTE_MAX_LENGTH } from "@/lib/rooms"
 import { toast } from "sonner"
 import { ImagePlus, Loader2, Star, Upload, X, HelpCircle } from "lucide-react"
 import Image from "next/image"
@@ -636,17 +637,22 @@ export function RoomFormDialog({
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="adminNote">空間備註</Label>
                 <span className="text-xs text-muted-foreground">
-                  {adminNote.length}/200
+                  {adminNote.length}/{ROOM_ADMIN_NOTE_MAX_LENGTH}
                 </span>
               </div>
               <Textarea
                 id="adminNote"
                 value={adminNote}
-                onChange={(e) => setAdminNote(e.target.value.slice(0, 200))}
-                maxLength={200}
-                placeholder="輸入會顯示在空間借用頁側邊欄的提醒或補充說明"
+                onChange={(e) =>
+                  setAdminNote(e.target.value.slice(0, ROOM_ADMIN_NOTE_MAX_LENGTH))
+                }
+                maxLength={ROOM_ADMIN_NOTE_MAX_LENGTH}
+                placeholder="輸入會顯示在空間借用頁上方的提醒或補充說明"
                 className="min-h-[90px]"
               />
+              <p className="text-xs text-muted-foreground">
+                網址（http:// 或 https:// 開頭）會自動變成可點擊的連結。
+              </p>
             </div>
 
             <div className="flex items-center space-x-2">
