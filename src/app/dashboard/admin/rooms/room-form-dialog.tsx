@@ -39,6 +39,12 @@ import {
 } from "@/app/actions/admin-rooms"
 import { RoomAvailabilityTable, UnavailablePeriod } from "./room-availability-table"
 import { ROOM_ADMIN_NOTE_MAX_LENGTH } from "@/lib/rooms"
+import {
+  previewScheduleConflicts,
+  registerScheduleConflicts,
+} from "@/app/actions/schedule-conflicts"
+import type { ScheduleConflict } from "@/lib/server/schedule-conflicts"
+import { ScheduleConflictDialog, type ConflictChoice } from "./schedule-conflict-dialog"
 import { toast } from "sonner"
 import { ImagePlus, Loader2, Star, Upload, X, HelpCircle } from "lucide-react"
 import Image from "next/image"
@@ -120,6 +126,9 @@ export function RoomFormDialog({
   const [userOptions, setUserOptions] = useState<UserOption[]>([])
   const [isLoadingApprovers, setIsLoadingApprovers] = useState(false)
   
+  // 需求 7: conflicts between a newly saved class schedule and bookings
+  const [pendingConflicts, setPendingConflicts] = useState<ScheduleConflict[] | null>(null)
+
   // Unsaved changes confirmation
   const [initialState, setInitialState] = useState<string>("")
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
@@ -348,44 +357,91 @@ export function RoomFormDialog({
     }
   }
 
+  const buildRoomData = () => {
+    const equipmentArray = equipment.split(",").map(s => s.trim()).filter(Boolean)
+
+    return {
+      name,
+      room_code: roomCode,
+      floor,
+      capacity: capacity ? parseInt(capacity) : null,
+      room_type: roomType,
+      equipment: equipmentArray,
+      unavailable_periods: unavailablePeriods,
+      image_url: primaryImageUrl || imageUrls[0] || null,
+      image_urls: imageUrls,
+      allow_noon: allowNoon,
+      admin_only: adminOnly,
+      admin_note: adminNote,
+    }
+  }
+
+  const saveRoom = async (conflictChoice: ConflictChoice | null) => {
+    const data = buildRoomData()
+
+    if (mode === "create") {
+      await createRoom(data)
+      // Note: For create mode, approvers need to be set after the room is created
+      // We'll handle this via a page reload for simplicity
+      toast.success("已新增空間")
+    } else if (room) {
+      await updateRoom(room.id, data)
+      // Save approvers
+      const validApprovers = approvers.filter(a => a.user_id)
+      await setRoomApprovers(room.id, validApprovers)
+
+      if (conflictChoice) {
+        const result = await registerScheduleConflicts(room.id, {
+          notify: conflictChoice === "notify",
+        })
+        if (!result.ok) {
+          toast.error(`空間已更新，但記錄課表衝突失敗：${result.error}`)
+        } else if (conflictChoice === "notify") {
+          toast.success(
+            `已更新空間，並通知 ${result.notified} 筆衝突借用${result.failed ? `（${result.failed} 筆寄送失敗）` : ""}`,
+          )
+        } else {
+          toast.success(`已更新空間，${result.recorded} 筆衝突已列入「課表衝突處理」`)
+        }
+      } else {
+        toast.success("已更新空間資訊")
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.location.reload()
+    }
+    setOpen(false)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
 
     try {
-      const equipmentArray = equipment.split(",").map(s => s.trim()).filter(Boolean)
-      
-      const data = {
-        name,
-        room_code: roomCode,
-        floor,
-        capacity: capacity ? parseInt(capacity) : null,
-        room_type: roomType,
-        equipment: equipmentArray,
-        unavailable_periods: unavailablePeriods,
-        image_url: primaryImageUrl || imageUrls[0] || null,
-        image_urls: imageUrls,
-        allow_noon: allowNoon,
-        admin_only: adminOnly,
-        admin_note: adminNote,
+      // 需求 7: before saving a class schedule, check existing bookings.
+      if (mode !== "create" && room && unavailablePeriods.length > 0) {
+        const preview = await previewScheduleConflicts(room.id, unavailablePeriods)
+        const fresh = preview.ok ? preview.conflicts.filter((c) => !c.alreadyRecorded) : []
+        if (fresh.length > 0) {
+          setPendingConflicts(fresh)
+          return
+        }
       }
 
-      if (mode === "create") {
-        await createRoom(data)
-        // Note: For create mode, approvers need to be set after the room is created
-        // We'll handle this via a page reload for simplicity
-        toast.success("已新增空間")
-      } else if (room) {
-        await updateRoom(room.id, data)
-        // Save approvers
-        const validApprovers = approvers.filter(a => a.user_id)
-        await setRoomApprovers(room.id, validApprovers)
-        toast.success("已更新空間資訊")
-      }
-      if (typeof window !== "undefined") {
-        window.location.reload()
-      }
-      setOpen(false)
+      await saveRoom(null)
+    } catch (error) {
+      console.error(error)
+      toast.error("儲存失敗")
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleConflictChoice = async (choice: ConflictChoice) => {
+    setIsLoading(true)
+    try {
+      await saveRoom(choice)
+      setPendingConflicts(null)
     } catch (error) {
       console.error(error)
       toast.error("儲存失敗")
@@ -694,6 +750,14 @@ export function RoomFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+
+    <ScheduleConflictDialog
+      open={pendingConflicts !== null}
+      conflicts={pendingConflicts ?? []}
+      isSaving={isLoading}
+      onChoose={handleConflictChoice}
+      onCancel={() => setPendingConflicts(null)}
+    />
 
     <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
       <AlertDialogContent>

@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   BarChart3,
   Megaphone,
+  CalendarX2,
 } from "lucide-react";
 import {
   Sidebar,
@@ -102,6 +103,11 @@ const adminItems = [
     title: "空間管理",
     url: "/dashboard/admin/rooms",
     icon: LayoutDashboard,
+  },
+  {
+    title: "課表衝突處理",
+    url: "/dashboard/admin/schedule-conflicts",
+    icon: CalendarX2,
   },
   {
     title: "借用統計",
