@@ -29,7 +29,9 @@ export function renderMail(options: {
 }) {
   const appUrl = getAppUrl();
   const rows = options.rows ?? [];
-  const actionUrl = options.action ? `${appUrl}${options.action.path}` : null;
+  // Only render a button for a real web URL (guards a misconfigured APP_URL).
+  const actionUrl =
+    options.action && /^https?:\/\//.test(appUrl) ? `${appUrl}${options.action.path}` : null;
 
   const html = `
     <div style="font-family: -apple-system, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; color: #0f172a; line-height: 1.6;">

@@ -24,6 +24,13 @@ describe("linkifyText", () => {
     expect(parts.filter((p) => p.type === "link")).toHaveLength(2);
   });
 
+  it("keeps balanced parentheses inside a URL", () => {
+    const links = linkifyText("見 https://en.wikipedia.org/wiki/Foo_(bar)。")
+      .filter((p) => p.type === "link")
+      .map((p) => p.value);
+    expect(links).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+  });
+
   it.each([
     "javascript:alert(1)",
     "data:text/html,<script>alert(1)</script>",

@@ -1,5 +1,6 @@
 import { createServiceClient } from "@/utils/supabase/service";
 import { canUserCancelBooking } from "@/lib/booking-cancellation";
+import { handOverApprovalSteps } from "@/lib/server/booking-workflow";
 import { authErrorStatus, requireUser } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
@@ -25,7 +26,7 @@ export async function POST(
   // Verify ownership and status before cancelling
   const { data: booking } = await supabaseAdmin
     .from("bookings")
-    .select("user_id, status, start_time")
+    .select("user_id, status, start_time, recurrence_group_id")
     .eq("id", bookingId)
     .maybeSingle();
 
@@ -49,6 +50,16 @@ export async function POST(
 
   if (updateError) {
     return NextResponse.json({ error: "Update failed" }, { status: 500 });
+  }
+
+  // A recurring request keeps its approval chain on another pending member.
+  try {
+    await handOverApprovalSteps(supabaseAdmin, {
+      id: bookingId,
+      recurrence_group_id: booking.recurrence_group_id ?? null,
+    });
+  } catch (error) {
+    console.error("Failed to hand over approval steps:", error);
   }
 
   // If the booking was still moving through a multi-level approval flow,

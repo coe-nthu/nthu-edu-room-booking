@@ -26,6 +26,11 @@ describe("getSafeRedirectPath", () => {
     "/\t/evil.example",
     "/\n/evil.example",
     " /dashboard",
+    // dot segments that normalise to a protocol-relative URL
+    "/..//evil.com",
+    "/a/..//evil.com",
+    "/./..//evil.com",
+    "/%2e%2e//evil.com",
     "/" + "a".repeat(3000),
   ])("rejects %j", (input) => {
     expect(getSafeRedirectPath(input as string | null)).toBe("/dashboard");

@@ -165,6 +165,25 @@ for (const tz of ["UTC", "Asia/Taipei", "America/Los_Angeles"]) {
       ).toEqual(period);
     });
 
+    it("checks bookings that span Taiwan midnight on both days", () => {
+      const mondayLate = { day: 1, start: "23:00", end: "24:00" };
+      const tuesdayEarly = { day: 2, start: "00:00", end: "01:00" };
+      const start = new Date("2026-12-07T23:30:00+08:00"); // Monday
+      const end = new Date("2026-12-08T00:30:00+08:00"); // Tuesday
+      expect(periodOverlapsBooking(mondayLate, start, end)).toBe(true);
+      expect(periodOverlapsBooking(tuesdayEarly, start, end)).toBe(true);
+      expect(periodOverlapsBooking({ day: 2, start: "00:30", end: "02:00" }, start, end)).toBe(false);
+      expect(periodOverlapsBooking({ day: 3, start: "00:00", end: "24:00" }, start, end)).toBe(false);
+    });
+
+    it("treats a booking ending exactly at midnight as same-day, and a 24:00 period end", () => {
+      const period = { day: 1, start: "22:00", end: "24:00" };
+      const start = new Date("2026-12-07T23:00:00+08:00");
+      const end = new Date("2026-12-08T00:00:00+08:00");
+      expect(periodOverlapsBooking(period, start, end)).toBe(true);
+      expect(periodOverlapsBooking({ day: 2, start: "00:00", end: "08:00" }, start, end)).toBe(false);
+    });
+
     it("detects lunch overlap in Taiwan time", () => {
       expect(
         overlapsLunch(

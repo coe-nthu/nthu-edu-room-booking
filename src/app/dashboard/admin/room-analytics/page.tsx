@@ -1,3 +1,4 @@
+import { requireAdminPage } from "@/lib/server/admin-page";
 import {
   getRoomBookingStatistics,
   getRoomBookingStatisticsByDepartment,
@@ -59,6 +60,7 @@ async function getUsagePresets(): Promise<{
 }
 
 export default async function AdminRoomAnalyticsPage() {
+  await requireAdminPage();
   const [stats, departmentRoomStats, usage] = await Promise.all([
     getRoomBookingStatistics(),
     getRoomBookingStatisticsByDepartment(),

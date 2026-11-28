@@ -97,6 +97,11 @@ export function ReportDetailDialog({
     }
   }
 
+  // Only http(s) links are rendered (older rows could hold anything).
+  const safeAttachments = (request.attachments ?? []).filter((url) =>
+    /^https?:\/\//i.test(url),
+  )
+
   const isImageUrl = (url: string) => {
     return /\.(jpg|jpeg|png|gif|webp)$/i.test(url)
   }
@@ -177,13 +182,13 @@ export function ReportDetailDialog({
           </div>
 
           {/* Attachments */}
-          {request.attachments && request.attachments.length > 0 && (
+          {safeAttachments.length > 0 && (
             <div className="space-y-2">
               <h4 className="font-medium text-sm text-muted-foreground">
-                附件 ({request.attachments.length})
+                附件 ({safeAttachments.length})
               </h4>
               <div className="grid gap-4 grid-cols-2 md:grid-cols-3">
-                {request.attachments.map((url, index) => (
+                {safeAttachments.map((url, index) => (
                   <div key={index} className="relative group rounded-lg border overflow-hidden">
                     {isImageUrl(url) ? (
                       <div className="aspect-square relative">

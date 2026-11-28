@@ -71,9 +71,34 @@ function isOwnMaintenanceFileUrl(url: string) {
   return url.startsWith(prefix) && !url.slice(prefix.length).includes("..")
 }
 
-// Anonymous visitors: at most 5 reports and 20 uploads per hour per client.
+// Visitors and not-yet-approved accounts (anyone can sign up) are treated the
+// same: bot check + per-client limits. Approved members get a looser per-user
+// limit so a compromised account still can't flood mail or storage.
 const ANON_REPORT_LIMIT = { limit: 5, windowSeconds: 3600 }
 const ANON_UPLOAD_LIMIT = { limit: 20, windowSeconds: 3600 }
+const MEMBER_REPORT_LIMIT = { limit: 20, windowSeconds: 3600 }
+const MEMBER_UPLOAD_LIMIT = { limit: 50, windowSeconds: 3600 }
+
+async function checkAbuseLimits(
+  kind: "create" | "upload",
+  isApproved: boolean,
+  userId: string | null,
+  turnstileToken?: string | null,
+): Promise<string | null> {
+  if (isApproved && userId) {
+    const limit = kind === "create" ? MEMBER_REPORT_LIMIT : MEMBER_UPLOAD_LIMIT
+    const ok = await consumeRateLimit(`maintenance:${kind}:user`, userId, limit.limit, limit.windowSeconds)
+    return ok ? null : kind === "create" ? "送出次數過多，請稍後再試" : "上傳次數過多，請稍後再試"
+  }
+
+  const ip = await getClientIp()
+  if (kind === "create" && !(await verifyTurnstile(turnstileToken, ip))) {
+    return "機器人驗證失敗，請重新整理頁面後再試"
+  }
+  const limit = kind === "create" ? ANON_REPORT_LIMIT : ANON_UPLOAD_LIMIT
+  const ok = await consumeRateLimit(`maintenance:${kind}`, ip, limit.limit, limit.windowSeconds)
+  return ok ? null : kind === "create" ? "送出次數過多，請稍後再試" : "上傳次數過多，請稍後再試"
+}
 
 // Create a new maintenance request
 export type ActionResult<T = undefined> =
@@ -94,26 +119,17 @@ export async function createMaintenanceRequest(
   const auth = await getAuthContext()
   const user = auth?.user ?? null
 
-  if (!user) {
-    // Anonymous reports: bot check + rate limit (this form sends email).
-    const ip = await getClientIp()
-    if (!(await verifyTurnstile(input.turnstileToken, ip))) {
-      return { ok: false, error: "機器人驗證失敗，請重新整理頁面後再試" }
-    }
-    if (!(await consumeRateLimit("maintenance:create", ip, ANON_REPORT_LIMIT.limit, ANON_REPORT_LIMIT.windowSeconds))) {
-      return { ok: false, error: "送出次數過多，請稍後再試" }
-    }
-  }
+  // This form sends email, so it must not be usable as a relay.
+  const limitError = await checkAbuseLimits("create", auth?.isApproved ?? false, user?.id ?? null, input.turnstileToken)
+  if (limitError) return { ok: false, error: limitError }
 
   const attachments = input.attachments ?? []
   if (!attachments.every(isOwnMaintenanceFileUrl)) {
     return { ok: false, error: "附件來源不正確，請重新上傳" }
   }
 
-  // Logged-in users insert as themselves (RLS); visitors via the service role.
-  const db = user && auth ? auth.supabase : createServiceClient()
-
-  const { data: created, error } = await db
+  // Written by the server only (clients have no INSERT right on this table).
+  const { data: created, error } = await createServiceClient()
     .from('maintenance_requests')
     .insert({
       user_id: user?.id || null,
@@ -158,12 +174,8 @@ export async function uploadMaintenanceFile(
     return { ok: false, error: "檔案超過 10MB 限制" }
   }
 
-  if (!user) {
-    const ip = await getClientIp()
-    if (!(await consumeRateLimit("maintenance:upload", ip, ANON_UPLOAD_LIMIT.limit, ANON_UPLOAD_LIMIT.windowSeconds))) {
-      return { ok: false, error: "上傳次數過多，請稍後再試" }
-    }
-  }
+  const limitError = await checkAbuseLimits("upload", auth?.isApproved ?? false, user?.id ?? null)
+  if (limitError) return { ok: false, error: limitError }
 
   // Trust the file's actual bytes, not its name or declared type.
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -175,8 +187,8 @@ export async function uploadMaintenanceFile(
   const folder = user?.id || 'anonymous'
   const fileName = `${folder}/${Date.now()}-${crypto.randomUUID()}.${detected.ext}`
 
-  // Logged-in users upload as themselves; visitors via the service role.
-  const storageClient = user && auth ? auth.supabase : createServiceClient()
+  // Uploaded by the server only (no client upload policy on this bucket).
+  const storageClient = createServiceClient()
 
   const { error } = await storageClient.storage
     .from('maintenance-files')

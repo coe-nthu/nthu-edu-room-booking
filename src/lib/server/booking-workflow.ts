@@ -145,6 +145,10 @@ export async function approveBookingRequest(
     throw new WorkflowError("該時段已有核准的預約，無法核准此申請", 409);
   }
   if (error) throw new Error(error.message);
+  // Someone cancelled / decided in the meantime: nothing was approved.
+  if (!approved || approved.length === 0) {
+    throw new WorkflowError("此預約已不是待審核狀態", 409);
+  }
 
   await closePendingSteps(
     client,
@@ -179,6 +183,9 @@ export async function rejectBookingRequest(
     .select("id");
 
   if (error) throw new Error(error.message);
+  if (!rejected || rejected.length === 0) {
+    throw new WorkflowError("此預約已不是待審核狀態", 409);
+  }
 
   await closePendingSteps(
     client,
@@ -267,4 +274,42 @@ export async function findOverlappingBookings(
             new Date(slot.startTime).getTime(),
       ),
   );
+}
+
+/**
+ * Approval steps of a recurring request hang off one member (the first one).
+ * Before that member leaves the request (moved to another room, cancelled),
+ * hand its steps over to the earliest other member that is still pending so
+ * the rest of the request keeps its approval chain.
+ * Returns the id of the new host, or null if nothing was handed over.
+ */
+export async function handOverApprovalSteps(
+  client: ServiceClient,
+  booking: Pick<RelatedBooking, "id" | "recurrence_group_id">,
+): Promise<string | null> {
+  if (!booking.recurrence_group_id) return null;
+
+  const { data: steps } = await client
+    .from("booking_approval_steps")
+    .select("id")
+    .eq("booking_id", booking.id);
+  if (!steps || steps.length === 0) return null;
+
+  const { data: next } = await client
+    .from("bookings")
+    .select("id")
+    .eq("recurrence_group_id", booking.recurrence_group_id)
+    .eq("status", "pending")
+    .neq("id", booking.id)
+    .order("start_time", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (!next) return null;
+
+  const { error } = await client
+    .from("booking_approval_steps")
+    .update({ booking_id: next.id })
+    .eq("booking_id", booking.id);
+  if (error) throw new Error(error.message);
+  return next.id;
 }

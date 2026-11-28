@@ -12,7 +12,7 @@ import {
   isSameDay,
   type SemesterSetting,
 } from "@/utils/semester";
-import { getTaipeiParts, startOfTaipeiDay } from "@/lib/taipei-time";
+import { getTaipeiParts, startOfTaipeiDay, taipeiDayIndex } from "@/lib/taipei-time";
 
 export type BookingInput = {
   startTime: string;
@@ -59,22 +59,34 @@ export function toUnavailablePeriods(value: unknown): UnavailablePeriod[] {
 /**
  * Does a booking [start, end) intersect a weekly period (Taiwan time)?
  * Touching edges (e.g. 10:00-11:00 vs 11:00-12:00) do not overlap.
+ * Bookings spanning Taiwan midnight are checked day by day.
  */
 export function periodOverlapsBooking(
   period: UnavailablePeriod,
   start: Date,
   end: Date,
 ): boolean {
-  const s = getTaipeiParts(start);
-  const e = getTaipeiParts(end);
-  if (s.weekday !== period.day) return false;
-  // A same-day booking ending exactly at Taiwan midnight has minutes == 0.
-  const endMinutes =
-    e.minutes === 0 && end.getTime() > start.getTime() ? 24 * 60 : e.minutes;
-  return (
-    Math.max(s.minutes, toMinutes(period.start)) <
-    Math.min(endMinutes, toMinutes(period.end))
-  );
+  if (end.getTime() <= start.getTime()) return false;
+  const periodStart = toMinutes(period.start);
+  const periodEnd = toMinutes(period.end);
+  const firstDay = taipeiDayIndex(start);
+  const lastDay = taipeiDayIndex(new Date(end.getTime() - 1)); // end is exclusive
+
+  for (let day = firstDay; day <= lastDay; day += 1) {
+    // 1970-01-01 (day index 0) was a Thursday.
+    const weekday = (day + 4) % 7;
+    if (weekday !== period.day) continue;
+    const from = day === firstDay ? getTaipeiParts(start).minutes : 0;
+    const to = day === lastDay ? minutesUntilEnd(end) : 24 * 60;
+    if (Math.max(from, periodStart) < Math.min(to, periodEnd)) return true;
+  }
+  return false;
+}
+
+/** Minutes since Taiwan midnight of `end`, treating exactly 00:00 as 24:00. */
+function minutesUntilEnd(end: Date) {
+  const minutes = getTaipeiParts(end).minutes;
+  return minutes === 0 ? 24 * 60 : minutes;
 }
 
 export function overlapsLunch(start: Date, end: Date): boolean {

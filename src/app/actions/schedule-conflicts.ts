@@ -12,7 +12,11 @@ import {
   type ScheduleConflict,
 } from "@/lib/server/schedule-conflicts";
 import { getBookingValidationError, type UnavailablePeriod } from "@/lib/booking-validation";
-import { createApprovalSteps, findOverlappingBookings } from "@/lib/server/booking-workflow";
+import {
+  createApprovalSteps,
+  findOverlappingBookings,
+  handOverApprovalSteps,
+} from "@/lib/server/booking-workflow";
 import { sendMail } from "@/lib/server/mailer";
 import { clip, renderMail } from "@/lib/server/mail-templates";
 import { canAccessRoom } from "@/lib/rooms";
@@ -96,7 +100,7 @@ export async function registerScheduleConflicts(
       })),
       { onConflict: "booking_id,period", ignoreDuplicates: true },
     )
-    .select("id, booking_id");
+    .select("id, booking_id, period");
   if (error) {
     console.error("Error recording schedule conflicts:", error);
     return { ok: false, error: "記錄衝突失敗" };
@@ -105,10 +109,15 @@ export async function registerScheduleConflicts(
   let notified = 0;
   let failed = 0;
   if (options.notify && inserted && inserted.length > 0) {
-    const insertedByBooking = new Map(inserted.map((row) => [row.booking_id, row.id]));
+    // One booking may collide with several periods → key by booking + period.
+    const conflictKey = (bookingId: string, period: UnavailablePeriod) =>
+      `${bookingId}|${JSON.stringify(normalizePeriod(period))}`;
+    const insertedByKey = new Map(
+      inserted.map((row) => [conflictKey(row.booking_id, row.period as UnavailablePeriod), row.id]),
+    );
     const byUser = new Map<string, ScheduleConflict[]>();
     for (const conflict of conflicts) {
-      if (!insertedByBooking.has(conflict.booking.id)) continue;
+      if (!insertedByKey.has(conflictKey(conflict.booking.id, conflict.period))) continue;
       const list = byUser.get(conflict.booking.user_id) ?? [];
       list.push(conflict);
       byUser.set(conflict.booking.user_id, list);
@@ -117,7 +126,7 @@ export async function registerScheduleConflicts(
     const roomLabel = room.room_code ? `${room.name}（${room.room_code}）` : room.name;
     for (const [userId, list] of byUser) {
       const email = await getUserEmail(client, userId);
-      const ids = list.map((c) => insertedByBooking.get(c.booking.id)!);
+      const ids = list.map((c) => insertedByKey.get(conflictKey(c.booking.id, c.period))!);
       if (!email) {
         failed += ids.length;
         await client.from("schedule_conflicts").update({ notify_error: "找不到借用人 email" }).in("id", ids);
@@ -338,13 +347,18 @@ export async function resolveScheduleConflict(
     if (error) return { ok: false, error: "更新預約失敗" };
 
     if (booking.status === "pending") {
+      // A pending member of a recurring request leaves the request: hand the
+      // request's approval chain to another pending member first, then give
+      // this booking its own chain for the new room.
+      if (booking.recurrence_group_id) {
+        await handOverApprovalSteps(client, booking);
+        await client.from("bookings").update({ recurrence_group_id: null }).eq("id", booking.id);
+      }
       await client.from("booking_approval_steps").delete().eq("booking_id", booking.id);
-      if (!booking.recurrence_group_id) {
-        try {
-          await createApprovalSteps(client, booking.id, target.id);
-        } catch (err) {
-          console.error("Error re-creating approval steps:", err);
-        }
+      try {
+        await createApprovalSteps(client, booking.id, target.id);
+      } catch (err) {
+        console.error("Error re-creating approval steps:", err);
       }
     }
     resolvedRoomName = target.name;
@@ -357,6 +371,7 @@ export async function resolveScheduleConflict(
       .eq("id", booking.id)
       .in("status", ["pending", "approved"]);
     if (error) return { ok: false, error: "取消預約失敗" };
+    if (booking.status === "pending") await handOverApprovalSteps(client, booking);
     await client
       .from("booking_approval_steps")
       .update({ status: "skipped", decided_at: now, comment: "上課課表衝突，管理員取消" })

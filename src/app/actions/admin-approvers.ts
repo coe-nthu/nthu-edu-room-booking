@@ -8,6 +8,7 @@ import {
 } from "@/lib/booking-series";
 import {
   requireAdmin as requireAdminContext,
+  requireApprovedUser,
   requireUser,
 } from "@/lib/server/auth";
 import {
@@ -24,9 +25,9 @@ async function requireAdmin() {
   return { supabase, user };
 }
 
-// Get current user (for approver actions)
+// Current user for approver actions: must still be an approved account.
 async function requireAuth() {
-  const { supabase, user } = await requireUser();
+  const { supabase, user } = await requireApprovedUser();
   return { supabase, user };
 }
 
@@ -281,7 +282,27 @@ export async function rejectStep(
   if (step.approver_id !== user.id) throw new Error("您無權審核此步驟");
   if (step.status !== "pending") throw new Error("此步驟已處理");
 
-  const { error: updateError } = await supabaseAdmin
+  // Same preconditions as approving: the request must still be pending and
+  // it must be this approver's turn.
+  const { data: booking } = await supabaseAdmin
+    .from("bookings")
+    .select("status")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (booking?.status !== "pending") {
+    throw new Error("此預約已不是待審核狀態，無法駁回");
+  }
+
+  const { data: steps } = await supabaseAdmin
+    .from("booking_approval_steps")
+    .select("step_order, status")
+    .eq("booking_id", bookingId)
+    .lt("step_order", step.step_order);
+  if (!(steps ?? []).every((s) => s.status === "approved" || s.status === "skipped")) {
+    throw new Error("前一位審核人尚未完成審核");
+  }
+
+  const { data: updated, error: updateError } = await supabaseAdmin
     .from("booking_approval_steps")
     .update({
       status: "rejected",
@@ -289,9 +310,11 @@ export async function rejectStep(
       comment: reason || null,
     })
     .eq("id", stepId)
-    .eq("status", "pending");
+    .eq("status", "pending")
+    .select("id");
 
   if (updateError) throw new Error(updateError.message);
+  if (!updated || updated.length === 0) throw new Error("此步驟已處理");
 
   // Reject the entire logical request (only members still pending)
   try {
@@ -302,6 +325,11 @@ export async function rejectStep(
       "前一階段審核人已駁回",
     );
   } catch (error) {
+    // Undo the step so it doesn't stay "rejected" for a request that wasn't.
+    await supabaseAdmin
+      .from("booking_approval_steps")
+      .update({ status: "pending", decided_at: null, comment: null })
+      .eq("id", stepId);
     toActionError(error);
   }
 

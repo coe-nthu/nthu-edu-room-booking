@@ -1,12 +1,12 @@
 import { CalendarX2 } from "lucide-react";
 import { listScheduleConflicts } from "@/app/actions/schedule-conflicts";
-import { requireAdmin } from "@/lib/server/auth";
+import { requireAdminPage } from "@/lib/server/admin-page";
 import { ScheduleConflictBoard } from "./schedule-conflict-board";
 
 export const dynamic = "force-dynamic";
 
 export default async function ScheduleConflictsPage() {
-  await requireAdmin();
+  await requireAdminPage();
   const [open, closed] = await Promise.all([
     listScheduleConflicts("open"),
     listScheduleConflicts("closed"),

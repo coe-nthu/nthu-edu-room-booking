@@ -37,7 +37,8 @@ export default async function ReportPage() {
     unit: "",
   }
 
-  let isLoggedIn = false
+  // Visitors and not-yet-approved accounts must pass the bot check.
+  let isApprovedMember = false
 
   // Pre-fill user info if logged in
   if (shouldCheckUser) {
@@ -45,15 +46,15 @@ export default async function ReportPage() {
     const { data: { user } } = await supabase.auth.getUser()
 
     if (user) {
-      isLoggedIn = true
       const supabaseAdmin = createServiceClient()
       const { data: profile } = await supabaseAdmin
         .from('profiles')
-        .select('full_name, phone, user_type, department_id')
+        .select('full_name, phone, user_type, department_id, role, is_approved')
         .eq('id', user.id)
         .single()
 
       if (profile) {
+        isApprovedMember = profile.role === 'admin' || profile.is_approved === true
         let unit = ""
 
         if (profile.department_id) {
@@ -112,7 +113,7 @@ export default async function ReportPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <ReportForm defaultValues={defaultValues} requireBotCheck={!isLoggedIn} />
+          <ReportForm defaultValues={defaultValues} requireBotCheck={!isApprovedMember} />
         </CardContent>
       </Card>
     </div>

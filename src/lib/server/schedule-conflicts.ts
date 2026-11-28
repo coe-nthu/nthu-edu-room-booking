@@ -103,8 +103,11 @@ export async function findScheduleConflicts(
     const start = new Date(booking.start_time);
     const end = new Date(booking.end_time);
     if (!semesters.some((semester) => isDateInSemester(start, semester))) continue;
-    const period = periods.find((p) => periodOverlapsBooking(p, start, end));
-    if (period) hits.push({ booking, period });
+    // A long booking can collide with several class periods; record each one
+    // so a period added later is still detected.
+    for (const period of periods) {
+      if (periodOverlapsBooking(period, start, end)) hits.push({ booking, period });
+    }
   }
   if (hits.length === 0) return [];
 
@@ -129,12 +132,8 @@ export async function findScheduleConflicts(
     (recorded ?? []).map((r) => `${r.booking_id}|${JSON.stringify(normalizePeriod(r.period))}`),
   );
 
-  const alternatives = await findAlternativeRooms(
-    client,
-    roomId,
-    hits.map((hit) => hit.booking),
-    semesters,
-  );
+  const uniqueBookings = [...new Map(hits.map((hit) => [hit.booking.id, hit.booking])).values()];
+  const alternatives = await findAlternativeRooms(client, roomId, uniqueBookings, semesters);
 
   return hits.map(({ booking, period }) => ({
     booking: {

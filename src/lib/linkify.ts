@@ -10,6 +10,10 @@ const URL_PATTERN = /https?:\/\/[^\s<>"'「」『』（）【】]+/gi;
 // Punctuation that commonly sticks to the end of a URL in prose.
 const TRAILING_PUNCTUATION = /[.,;:!?。，、；：！？)\]}）】」』…]+$/u;
 
+function countChar(text: string, char: string) {
+  return text.split(char).length - 1;
+}
+
 export function linkifyText(text: string): LinkifyPart[] {
   const parts: LinkifyPart[] = [];
   let lastIndex = 0;
@@ -17,7 +21,12 @@ export function linkifyText(text: string): LinkifyPart[] {
   for (const match of text.matchAll(URL_PATTERN)) {
     const start = match.index ?? 0;
     let url = match[0];
-    const trailing = url.match(TRAILING_PUNCTUATION)?.[0] ?? "";
+    let trailing = url.match(TRAILING_PUNCTUATION)?.[0] ?? "";
+    // Keep a closing ")" that balances an "(" inside the URL, e.g.
+    // https://en.wikipedia.org/wiki/Foo_(bar)
+    while (trailing.startsWith(")") && countChar(url.slice(0, -trailing.length), "(") > countChar(url.slice(0, -trailing.length), ")")) {
+      trailing = trailing.slice(1);
+    }
     if (trailing) url = url.slice(0, -trailing.length);
 
     let href: string | null = null;

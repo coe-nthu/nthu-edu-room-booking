@@ -1,7 +1,9 @@
+import { requireAdminPage } from "@/lib/server/admin-page";
 import { getRooms } from "@/utils/supabase/queries"
 import { AdminRoomsClient } from "./admin-rooms-client"
 
 export default async function AdminRoomsPage() {
+  await requireAdminPage();
   // Admin should see all rooms including inactive ones
   const rooms = await getRooms(true)
 

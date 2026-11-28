@@ -26,6 +26,11 @@ export function getSafeRedirectPath(
     const base = "http://safe-redirect.local";
     const url = new URL(value, base);
     if (url.origin !== base) return fallback;
+    // Dot segments are resolved by the URL parser ("/..//evil.com" becomes
+    // "//evil.com"), so re-check the normalised path as well.
+    if (!url.pathname.startsWith("/") || url.pathname.startsWith("//")) {
+      return fallback;
+    }
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return fallback;

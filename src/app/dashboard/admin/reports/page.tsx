@@ -1,7 +1,9 @@
+import { requireAdminPage } from "@/lib/server/admin-page";
 import { getMaintenanceRequests } from "@/app/actions/maintenance"
 import { ReportList } from "./report-list"
 
 export default async function AdminReportsPage() {
+  await requireAdminPage();
   const requests = await getMaintenanceRequests()
 
   return (
