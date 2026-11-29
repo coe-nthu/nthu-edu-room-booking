@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { getSupabasePublicKey, getSupabaseUrl } from "./env";
 import { NextResponse, type NextRequest } from "next/server";
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements";
 
 const publicPaths = [
   "/login",
@@ -69,6 +70,12 @@ export async function updateSession(request: NextRequest) {
 
   // If user is not logged in and trying to access a protected route
   if (!user) {
+    // Visitors opening the bare dashboard URL (often shared) land on the
+    // public announcement board, not the login page. Only the exact
+    // "/dashboard" path — sub-pages stay protected.
+    if (request.nextUrl.pathname === "/dashboard") {
+      return NextResponse.redirect(new URL(ANNOUNCEMENT_PATH, request.url));
+    }
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
@@ -101,7 +108,7 @@ export async function updateSession(request: NextRequest) {
 
   // If approved but trying to access pending page, redirect to dashboard
   if (isApproved && isPendingPage) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+    return NextResponse.redirect(new URL(ANNOUNCEMENT_PATH, request.url));
   }
 
   // Admin area: admins only (room approvers may open their review page).
@@ -109,7 +116,7 @@ export async function updateSession(request: NextRequest) {
     isAdminOnlyPath(pathname) &&
     !isAdmin
   ) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+    return NextResponse.redirect(new URL(ANNOUNCEMENT_PATH, request.url));
   }
 
   return supabaseResponse;

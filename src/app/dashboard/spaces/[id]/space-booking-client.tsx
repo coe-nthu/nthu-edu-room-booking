@@ -31,14 +31,32 @@ export function SpaceBookingClient({
 
   return (
     <div className="space-y-6">
+      <Button variant="ghost" asChild className="pl-0">
+        <Link href="/dashboard/spaces">
+          <ArrowLeft className="mr-2 h-4 w-4" /> 返回空間一覽
+        </Link>
+      </Button>
+
+      {/* 空間備註：整頁最上方、橫跨兩欄，手機與桌機都第一眼看到 */}
+      {room.admin_note?.trim() && (
+        <section
+          aria-labelledby="room-admin-note"
+          data-testid="room-admin-note"
+          className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
+        >
+          <h3
+            id="room-admin-note"
+            className="mb-2 flex items-center gap-2 font-semibold"
+          >
+            <StickyNote className="h-4 w-4" />
+            空間備註
+          </h3>
+          <Linkify text={room.admin_note} />
+        </section>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-[380px_1fr] items-start">
         <div className="space-y-6">
-          <Button variant="ghost" asChild className="pl-0">
-            <Link href="/dashboard/spaces">
-              <ArrowLeft className="mr-2 h-4 w-4" /> 返回空間一覽
-            </Link>
-          </Button>
-
           <div className="flex justify-between items-start mb-4">
             <div>
               <h1 className="text-3xl font-bold mb-2">{room.name}</h1>
@@ -65,23 +83,6 @@ export function SpaceBookingClient({
               </div>
             </div>
           </div>
-          {/* 空間備註：放在照片與預約表單之前，借用前先看到 */}
-          {room.admin_note?.trim() && (
-            <section
-              aria-labelledby="room-admin-note"
-              className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
-            >
-              <h3
-                id="room-admin-note"
-                className="mb-2 flex items-center gap-2 font-semibold"
-              >
-                <StickyNote className="h-4 w-4" />
-                空間備註
-              </h3>
-              <Linkify text={room.admin_note} />
-            </section>
-          )}
-
           {/* Image & Basic Info */}
           <RoomImageGallery room={room} />
 

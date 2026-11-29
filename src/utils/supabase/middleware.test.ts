@@ -39,10 +39,31 @@ describe("updateSession", () => {
     });
     const { updateSession } = await import("@/utils/supabase/middleware");
 
-    const response = await updateSession(request("/dashboard"));
+    const response = await updateSession(request("/dashboard/my-bookings"));
 
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("https://example.com/login");
+  });
+
+  it("sends visitors on the bare /dashboard URL to the announcement board", async () => {
+    createServerClientMock.mockReturnValue({
+      auth: {
+        getUser: vi.fn().mockResolvedValue({ data: { user: null } }),
+      },
+    });
+    const { updateSession } = await import("@/utils/supabase/middleware");
+
+    const bare = await updateSession(request("/dashboard"));
+    expect(bare.status).toBe(307);
+    expect(bare.headers.get("location")).toBe(
+      "https://example.com/dashboard/announcement",
+    );
+
+    // Only the exact path — sub-pages and look-alikes still need login.
+    for (const path of ["/dashboard/my-bookings", "/dashboardx", "/dashboard/admin/users"]) {
+      const response = await updateSession(request(path));
+      expect(response.headers.get("location")).toBe("https://example.com/login");
+    }
   });
 
   function mockSignedIn(profile: { is_approved: boolean; role: string } | null) {
@@ -102,7 +123,7 @@ describe("updateSession", () => {
     const adminPage = await updateSession(request("/dashboard/admin/users"));
     expect(adminPage.status).toBe(307);
     expect(adminPage.headers.get("location")).toBe(
-      "https://example.com/dashboard",
+      "https://example.com/dashboard/announcement",
     );
 
     const reviewPage = await updateSession(

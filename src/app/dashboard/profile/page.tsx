@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner"
 import { Loader2 } from "lucide-react"
 import { getDepartmentOptions, type DepartmentOption } from "@/app/actions/departments"
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements"
 
 const USER_TYPE_LABELS: Record<string, string> = {
   teacher: "教師",
@@ -222,7 +223,7 @@ export default function ProfilePage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => router.push("/dashboard")}
+                onClick={() => router.push(ANNOUNCEMENT_PATH)}
                 disabled={isSaving}
               >
                 返回儀表板

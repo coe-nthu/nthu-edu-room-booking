@@ -703,7 +703,7 @@ export function RoomFormDialog({
                   setAdminNote(e.target.value.slice(0, ROOM_ADMIN_NOTE_MAX_LENGTH))
                 }
                 maxLength={ROOM_ADMIN_NOTE_MAX_LENGTH}
-                placeholder="輸入會顯示在空間借用頁上方的提醒或補充說明"
+                placeholder="會顯示在空間借用頁最上方的提醒或補充說明"
                 className="min-h-[90px]"
               />
               <p className="text-xs text-muted-foreground">
