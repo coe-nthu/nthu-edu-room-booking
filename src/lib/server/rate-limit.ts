@@ -20,7 +20,7 @@ export async function getClientIp(): Promise<string> {
 }
 
 function hashKey(value: string) {
-  const salt = process.env.RATE_LIMIT_SALT || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const salt = process.env.RATE_LIMIT_SALT || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "";
   return createHash("sha256").update(`${salt}:${value}`).digest("hex").slice(0, 32);
 }
 

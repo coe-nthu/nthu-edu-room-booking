@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { format } from "date-fns";
+import { toTaipeiWallClock } from "@/lib/taipei-time";
 import type {
   DepartmentRoomBookingStatistic,
   RoomBookingStatistic,
@@ -57,14 +59,9 @@ type RoomAnalyticsDashboardProps = {
 function formatDateTime(value: string | null) {
   if (!value) return "尚無紀錄";
 
-  return new Intl.DateTimeFormat("zh-TW", {
-    timeZone: "Asia/Taipei",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
+  // Fixed pattern instead of Intl: Node (server) and the browser ship
+  // different ICU data, so Intl output can differ and break hydration (#418).
+  return format(toTaipeiWallClock(value), "yyyy/MM/dd HH:mm");
 }
 
 function isDepartmentRow(
