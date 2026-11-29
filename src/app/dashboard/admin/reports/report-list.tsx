@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { format } from "date-fns"
+import { toTaipeiWallClock } from "@/lib/taipei-time"
 import { zhTW } from "date-fns/locale"
 import { MaintenanceRequest, getMaintenanceRequests } from "@/app/actions/maintenance"
 import {
@@ -178,7 +179,7 @@ export function ReportList({ initialRequests }: ReportListProps) {
                     {request.description}
                   </TableCell>
                   <TableCell>
-                    {format(new Date(request.created_at), "MM/dd HH:mm", { locale: zhTW })}
+                    {format(toTaipeiWallClock(request.created_at), "MM/dd HH:mm", { locale: zhTW })}
                   </TableCell>
                 </TableRow>
               ))

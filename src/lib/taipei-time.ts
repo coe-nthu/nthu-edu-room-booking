@@ -63,3 +63,21 @@ export function isSameTaipeiDay(a: Date, b: Date): boolean {
 export function taipeiDayIndex(date: Date): number {
   return Math.floor((date.getTime() + TAIPEI_OFFSET_MS) / DAY_MS);
 }
+
+/**
+ * A Date whose *local* fields (getFullYear/getHours/...) equal the Taiwan wall
+ * clock of `value`, in whatever timezone this code runs. Use it to display
+ * times with date-fns `format()` so the server (UTC on Vercel) and the
+ * browser render the same text — otherwise React hydration fails (#418).
+ */
+export function toTaipeiWallClock(value: Date | string | number): Date {
+  const shifted = new Date(new Date(value).getTime() + TAIPEI_OFFSET_MS);
+  return new Date(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate(),
+    shifted.getUTCHours(),
+    shifted.getUTCMinutes(),
+    shifted.getUTCSeconds(),
+  );
+}

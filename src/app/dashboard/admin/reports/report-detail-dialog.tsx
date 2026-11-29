@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { format } from "date-fns"
+import { toTaipeiWallClock } from "@/lib/taipei-time"
 import { zhTW } from "date-fns/locale"
 import { MaintenanceRequest, updateMaintenanceStatus } from "@/app/actions/maintenance"
 import {
@@ -122,7 +123,7 @@ export function ReportDetailDialog({
             )}
           </DialogTitle>
           <DialogDescription>
-            提交於 {format(new Date(request.created_at), "yyyy/MM/dd HH:mm", { locale: zhTW })}
+            提交於 {format(toTaipeiWallClock(request.created_at), "yyyy/MM/dd HH:mm", { locale: zhTW })}
           </DialogDescription>
         </DialogHeader>
 
@@ -165,7 +166,7 @@ export function ReportDetailDialog({
                   <div className="flex items-center gap-2">
                     <Calendar className="h-4 w-4 text-muted-foreground" />
                     <span>
-                      發生於 {format(new Date(request.occurrence_time), "yyyy/MM/dd", { locale: zhTW })}
+                      發生於 {format(toTaipeiWallClock(request.occurrence_time), "yyyy/MM/dd", { locale: zhTW })}
                     </span>
                   </div>
                 )}

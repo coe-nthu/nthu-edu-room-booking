@@ -148,6 +148,7 @@ const approverItems = [
 export function AppSidebar() {
   const { user } = useUser();
   const [isAdmin, setIsAdmin] = useState(false);
+  const [displayName, setDisplayName] = useState<string | null>(null);
   const [isApprover, setIsApprover] = useState(false);
   const [mounted, setMounted] = useState(false);
   const supabase = useMemo(() => createClient(), []);
@@ -177,7 +178,7 @@ export function AppSidebar() {
       }
 
       const [profileResult, approverResult] = await Promise.all([
-        supabase.from("profiles").select("role").eq("id", user.id).single(),
+        supabase.from("profiles").select("role, full_name").eq("id", user.id).single(),
         supabase
           .from("room_approvers")
           .select("id")
@@ -188,6 +189,7 @@ export function AppSidebar() {
       if (isCancelled) return;
 
       setIsAdmin(profileResult.data?.role === "admin");
+      setDisplayName(profileResult.data?.full_name?.trim() || null);
       setIsApprover(!!approverResult.data && approverResult.data.length > 0);
     };
 
@@ -340,7 +342,7 @@ export function AppSidebar() {
                       </Avatar>
                       <div className="grid flex-1 text-left text-sm leading-tight">
                         <span className="truncate font-semibold">
-                          {user?.email?.split("@")[0] || "User"}
+                          {displayName || user?.email?.split("@")[0] || "User"}
                         </span>
                         <span className="truncate text-xs">
                           {user?.email || ""}
@@ -367,7 +369,7 @@ export function AppSidebar() {
                         </Avatar>
                         <div className="grid flex-1 text-left text-sm leading-tight">
                           <span className="truncate font-semibold">
-                            {user?.email?.split("@")[0] || "User"}
+                            {displayName || user?.email?.split("@")[0] || "User"}
                           </span>
                           <span className="truncate text-xs">
                             {user?.email || ""}

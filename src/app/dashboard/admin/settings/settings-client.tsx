@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { format } from "date-fns"
+import { toTaipeiWallClock } from "@/lib/taipei-time"
 import { zhTW } from "date-fns/locale"
 import { CalendarIcon, Loader2, AlertTriangle, CheckCircle2, Lock, Unlock } from "lucide-react"
 import { toast } from "sonner"
@@ -39,7 +40,23 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
     if (!date) return
 
     const dateString = format(date, 'yyyy-MM-dd')
-    
+
+    // The database requires end_date > start_date; say so instead of failing
+    // with a generic error (e.g. when moving a semester a whole year ahead).
+    const semester = semesters.find((s) => s.id === semesterId)
+    if (semester) {
+      const start = field === 'start_date' ? dateString : semester.start_date.slice(0, 10)
+      const end = field === 'end_date' ? dateString : semester.end_date.slice(0, 10)
+      if (end <= start) {
+        toast.error(
+          field === 'start_date'
+            ? `開始日期必須早於結束日期（目前為 ${end}），請先把結束日期往後調整`
+            : `結束日期必須晚於開始日期（目前為 ${start}）`,
+        )
+        return
+      }
+    }
+
     setSaving(semesterId)
     try {
       await updateSemesterSettings(semesterId, { [field]: dateString })
@@ -104,7 +121,7 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
               </p>
               {currentSemester && (
                 <p className="text-sm text-muted-foreground">
-                  {format(new Date(currentSemester.start_date), 'yyyy/MM/dd')} - {format(new Date(currentSemester.end_date), 'yyyy/MM/dd')}
+                  {format(toTaipeiWallClock(currentSemester.start_date), 'yyyy/MM/dd')} - {format(toTaipeiWallClock(currentSemester.end_date), 'yyyy/MM/dd')}
                 </p>
               )}
             </div>
@@ -145,7 +162,7 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
                 最遠可預約至
               </p>
               <p className="text-sm text-muted-foreground">
-                {format(maxBookableDate, 'yyyy/MM/dd', { locale: zhTW })}
+                {format(toTaipeiWallClock(maxBookableDate), 'yyyy/MM/dd', { locale: zhTW })}
               </p>
             </div>
           </div>
@@ -160,7 +177,7 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
                     下學期借用已鎖定
                   </p>
                   <p className="text-sm text-amber-800 dark:text-amber-300 mt-1">
-                    一般使用者目前無法預約 {nextSemester.semester_name} ({format(new Date(nextSemester.start_date), 'MM/dd')} - {format(new Date(nextSemester.end_date), 'MM/dd')}) 的空間。
+                    一般使用者目前無法預約 {nextSemester.semester_name} ({format(toTaipeiWallClock(nextSemester.start_date), 'MM/dd')} - {format(toTaipeiWallClock(nextSemester.end_date), 'MM/dd')}) 的空間。
                     課表確認後，請開啟下方的「開放下學期借用」開關。
                   </p>
                 </div>
@@ -210,7 +227,7 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
                           <CalendarIcon className="mr-2 h-4 w-4" />
                         )}
                         {semester.start_date 
-                          ? format(new Date(semester.start_date), 'yyyy/MM/dd', { locale: zhTW })
+                          ? format(toTaipeiWallClock(semester.start_date), 'yyyy/MM/dd', { locale: zhTW })
                           : '選擇日期'}
                       </Button>
                     </PopoverTrigger>
@@ -244,7 +261,7 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
                           <CalendarIcon className="mr-2 h-4 w-4" />
                         )}
                         {semester.end_date 
-                          ? format(new Date(semester.end_date), 'yyyy/MM/dd', { locale: zhTW })
+                          ? format(toTaipeiWallClock(semester.end_date), 'yyyy/MM/dd', { locale: zhTW })
                           : '選擇日期'}
                       </Button>
                     </PopoverTrigger>
@@ -277,7 +294,7 @@ export function SettingsClient({ initialSemesters }: SettingsClientProps) {
 
               {/* Last Updated */}
               <p className="text-xs text-muted-foreground">
-                最後更新：{format(new Date(semester.updated_at), 'yyyy/MM/dd HH:mm', { locale: zhTW })}
+                最後更新：{format(toTaipeiWallClock(semester.updated_at), 'yyyy/MM/dd HH:mm', { locale: zhTW })}
               </p>
             </CardContent>
           </Card>

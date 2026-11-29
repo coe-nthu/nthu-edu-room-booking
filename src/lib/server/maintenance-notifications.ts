@@ -36,7 +36,7 @@ function caseNumber(id: string) {
 }
 
 /**
- * Send one notification at most once per (request, event, recipient).
+ * Send one notification at most once per (request, event, recipient kind, recipient).
  * Returns the stored status.
  */
 async function deliverOnce(
@@ -59,7 +59,7 @@ async function deliverOnce(
         recipient: options.recipient,
         status: "sending",
       },
-      { onConflict: "request_id,event,recipient", ignoreDuplicates: true },
+      { onConflict: "request_id,event,recipient_kind,recipient", ignoreDuplicates: true },
     )
     .select("id");
 
