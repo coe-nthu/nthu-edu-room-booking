@@ -126,7 +126,11 @@ export async function registerScheduleConflicts(
       const rows = list.map((c) => ({
         label: formatSlot(c.booking.start_time, c.booking.end_time),
         value: `${clip(c.booking.purpose, 60) || "（未填事由）"}；與課程時段 ${formatPeriod(c.period)} 重疊；處理期限 ${
-          daysUntilBooking(c.booking.start_time, now) <= 1 ? "今天 23:59（請立即處理）" : formatConflictDeadline(c.booking.start_time)
+          daysUntilBooking(c.booking.start_time, now) <= 0
+            ? "已過期限（借用就在今天，請立即改借或取消）"
+            : daysUntilBooking(c.booking.start_time, now) === 1
+              ? "今天 23:59（請立即處理）"
+              : formatConflictDeadline(c.booking.start_time)
         }${
           c.alternatives.length ? `；同時段可改借（部分）：${c.alternatives.slice(0, 3).map((a) => a.name).join("、")}` : ""
         }`,

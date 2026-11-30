@@ -269,7 +269,7 @@ export function ReportDetailDialog({
                 className="min-h-[100px]"
               />
               <p className="text-xs text-muted-foreground">
-                變更狀態時，系統會自動 email 通知報修人（含此備註）。
+                變更狀態時，系統會自動 email 通知報修人，並附上此備註（未填寫時信中顯示「無」）。
               </p>
             </div>
 
