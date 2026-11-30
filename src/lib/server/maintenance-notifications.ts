@@ -185,7 +185,8 @@ export async function notifyMaintenanceStatusChanged(request: RequestForMail) {
           { label: "提交時間", value: formatTaipei(request.created_at) },
           { label: "目前狀態", value: label },
         ],
-        note: request.admin_notes ? { label: "管理員備註", value: clip(request.admin_notes, 2000) } : null,
+        // 每一階段都附管理員備註；沒有填寫時寫「無」（老師 2026-11-30）
+        note: { label: "管理員備註", value: request.admin_notes?.trim() ? clip(request.admin_notes, 2000) : "無" },
         action: { label: "查看報修紀錄", path: "/dashboard/report/records" },
       }),
     }),

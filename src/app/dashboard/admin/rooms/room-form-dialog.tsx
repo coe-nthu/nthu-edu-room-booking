@@ -38,7 +38,15 @@ import {
   uploadRoomImage,
 } from "@/app/actions/admin-rooms"
 import { RoomAvailabilityTable, UnavailablePeriod } from "./room-availability-table"
-import { ROOM_ADMIN_NOTE_MAX_LENGTH } from "@/lib/rooms"
+import {
+  normalizeAccessMethods,
+  ROOM_ACCESS_METHOD_LABELS,
+  ROOM_ACCESS_METHODS,
+  ROOM_ACCESS_OTHER_MAX_LENGTH,
+  ROOM_ADMIN_NOTE_MAX_LENGTH,
+  ROOM_ALERT_MAX_LENGTH,
+  type RoomAccessMethod,
+} from "@/lib/rooms"
 import {
   previewScheduleConflicts,
   registerScheduleConflicts,
@@ -120,6 +128,11 @@ export function RoomFormDialog({
   const [allowNoon, setAllowNoon] = useState(room?.allow_noon || false)
   const [adminOnly, setAdminOnly] = useState(room?.admin_only || false)
   const [adminNote, setAdminNote] = useState(room?.admin_note || "")
+  const [alertMessage, setAlertMessage] = useState(room?.alert_message || "")
+  const [accessMethods, setAccessMethods] = useState<RoomAccessMethod[]>(
+    normalizeAccessMethods(room?.access_methods),
+  )
+  const [accessOther, setAccessOther] = useState(room?.access_other || "")
 
   // Approver State
   const [approvers, setApprovers] = useState<ApproverEntry[]>([])
@@ -206,6 +219,9 @@ export function RoomFormDialog({
       setAllowNoon(room.allow_noon || false)
       setAdminOnly(room.admin_only || false)
       setAdminNote(room.admin_note || "")
+      setAlertMessage(room.alert_message || "")
+      setAccessMethods(normalizeAccessMethods(room.access_methods))
+      setAccessOther(room.access_other || "")
     } else if (open && mode === "create") {
       // Reset to defaults for create mode
       setName("")
@@ -222,6 +238,9 @@ export function RoomFormDialog({
       setAllowNoon(false)
       setAdminOnly(false)
       setAdminNote("")
+      setAlertMessage("")
+      setAccessMethods(["key"])
+      setAccessOther("")
     }
   }, [open, room, mode, roomTypeOptions])
 
@@ -243,6 +262,9 @@ export function RoomFormDialog({
         allowNoon,
         adminOnly,
         adminNote,
+        alertMessage,
+        accessMethods,
+        accessOther,
         approvers
       }))
     }
@@ -266,6 +288,9 @@ export function RoomFormDialog({
         allowNoon,
         adminOnly,
         adminNote,
+        alertMessage,
+        accessMethods,
+        accessOther,
         approvers
       })
       
@@ -373,6 +398,9 @@ export function RoomFormDialog({
       allow_noon: allowNoon,
       admin_only: adminOnly,
       admin_note: adminNote,
+      alert_message: alertMessage,
+      access_methods: accessMethods,
+      access_other: accessMethods.includes("other") ? accessOther : null,
     }
   }
 
@@ -710,6 +738,65 @@ export function RoomFormDialog({
                 網址（http:// 或 https:// 開頭）會自動變成可點擊的連結。
               </p>
             </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="alertMessage">強力提醒（選填）</Label>
+                <span className="text-xs text-muted-foreground">
+                  {alertMessage.length}/{ROOM_ALERT_MAX_LENGTH}
+                </span>
+              </div>
+              <Textarea
+                id="alertMessage"
+                value={alertMessage}
+                onChange={(e) =>
+                  setAlertMessage(e.target.value.slice(0, ROOM_ALERT_MAX_LENGTH))
+                }
+                maxLength={ROOM_ALERT_MAX_LENGTH}
+                placeholder="例如：本教室禁止飲食，違者停權一個月。"
+                className="min-h-[70px]"
+              />
+              <p className="text-xs text-muted-foreground">
+                有填寫時，使用者打開這間空間的借用頁會先跳出置中的警告視窗，周圍變暗，要等 2 秒後才能按「我已了解」關閉。不需要就留空。
+              </p>
+            </div>
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">進入方式（可複選）</legend>
+              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                {ROOM_ACCESS_METHODS.map((method) => (
+                  <label key={method} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      id={`access-${method}`}
+                      checked={accessMethods.includes(method)}
+                      onCheckedChange={(checked) =>
+                        setAccessMethods((prev) => {
+                          const next = checked
+                            ? [...prev, method]
+                            : prev.filter((m) => m !== method)
+                          // 至少保留一種；全部取消時回到預設「鑰匙」
+                          return normalizeAccessMethods(next)
+                        })
+                      }
+                    />
+                    {ROOM_ACCESS_METHOD_LABELS[method]}
+                  </label>
+                ))}
+              </div>
+              {accessMethods.includes("other") && (
+                <Input
+                  id="accessOther"
+                  aria-label="其他進入方式說明"
+                  value={accessOther}
+                  onChange={(e) =>
+                    setAccessOther(e.target.value.slice(0, ROOM_ACCESS_OTHER_MAX_LENGTH))
+                  }
+                  maxLength={ROOM_ACCESS_OTHER_MAX_LENGTH}
+                  placeholder="說明其他進入方式，例如：向警衛室登記取卡"
+                />
+              )}
+              <p className="text-xs text-muted-foreground">預設為鑰匙；會顯示在空間借用頁。</p>
+            </fieldset>
 
             <div className="flex items-center space-x-2">
                <Switch id="allow-noon" checked={allowNoon} onCheckedChange={setAllowNoon} />

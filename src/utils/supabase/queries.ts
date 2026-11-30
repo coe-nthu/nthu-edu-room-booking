@@ -12,7 +12,10 @@ export const ROOM_CARD_COLUMNS = `
   image_urls,
   is_active,
   admin_only,
-  admin_note
+  admin_note,
+  alert_message,
+  access_methods,
+  access_other
 `
 
 export const ROOM_DETAIL_COLUMNS = `
@@ -29,7 +32,10 @@ export const ROOM_DETAIL_COLUMNS = `
   is_active,
   allow_noon,
   admin_only,
-  admin_note
+  admin_note,
+  alert_message,
+  access_methods,
+  access_other
 `
 
 export type Room = {
@@ -51,6 +57,9 @@ export type Room = {
   allow_noon: boolean | null
   admin_only: boolean | null
   admin_note?: string | null
+  alert_message?: string | null
+  access_methods?: string[] | null
+  access_other?: string | null
 }
 
  

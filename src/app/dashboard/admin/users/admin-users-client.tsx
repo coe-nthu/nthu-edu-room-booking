@@ -41,13 +41,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
+import { USER_TYPE_LABELS } from "@/lib/user-types"
 
-const USER_TYPE_LABELS: Record<string, string> = {
-  teacher: "教師",
-  staff: "職員",
-  assistant: "助教",
-  student: "學生",
-}
 
 export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }) {
   const [users, setUsers] = useState<AdminUser[]>(initialUsers)

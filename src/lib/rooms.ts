@@ -76,3 +76,37 @@ export function canAccessRoom(
 
 /** Maximum length of the admin-written room note (links make notes long). */
 export const ROOM_ADMIN_NOTE_MAX_LENGTH = 1000;
+
+/** 強力提醒（借用頁置中彈窗）最多字數。 */
+export const ROOM_ALERT_MAX_LENGTH = 500;
+/** 強力提醒彈窗至少顯示幾秒才能關閉。 */
+export const ROOM_ALERT_MIN_SECONDS = 2;
+
+export const ROOM_ACCESS_METHODS = ["key", "access_control", "other"] as const;
+export type RoomAccessMethod = (typeof ROOM_ACCESS_METHODS)[number];
+export const ROOM_ACCESS_METHOD_LABELS: Record<RoomAccessMethod, string> = {
+  key: "鑰匙",
+  access_control: "門禁系統",
+  other: "其他",
+};
+export const ROOM_ACCESS_OTHER_MAX_LENGTH = 100;
+
+/** Valid, de-duplicated access methods in display order; defaults to key. */
+export function normalizeAccessMethods(value: unknown): RoomAccessMethod[] {
+  const list = Array.isArray(value) ? value : [];
+  const methods = ROOM_ACCESS_METHODS.filter((method) => list.includes(method));
+  return methods.length > 0 ? methods : ["key"];
+}
+
+/** e.g. "鑰匙、門禁系統、其他（向警衛室登記）". */
+export function formatAccessMethods(
+  room: { access_methods?: unknown; access_other?: string | null },
+) {
+  return normalizeAccessMethods(room.access_methods)
+    .map((method) =>
+      method === "other" && room.access_other?.trim()
+        ? `其他（${room.access_other.trim()}）`
+        : ROOM_ACCESS_METHOD_LABELS[method],
+    )
+    .join("、");
+}

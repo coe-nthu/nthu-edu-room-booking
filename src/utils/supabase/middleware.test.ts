@@ -31,6 +31,13 @@ describe("updateSession", () => {
     expect(createServerClientMock).not.toHaveBeenCalled();
   });
 
+  it("lets the cron endpoint through (it checks CRON_SECRET itself)", async () => {
+    const { updateSession } = await import("@/utils/supabase/middleware");
+    const response = await updateSession(request("/api/cron/schedule-conflicts"));
+    expect(response.status).toBe(200);
+    expect(createServerClientMock).not.toHaveBeenCalled();
+  });
+
   it("redirects protected routes when there is no user", async () => {
     createServerClientMock.mockReturnValue({
       auth: {

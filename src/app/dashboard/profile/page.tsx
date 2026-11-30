@@ -13,13 +13,8 @@ import { toast } from "sonner"
 import { Loader2 } from "lucide-react"
 import { getDepartmentOptions, type DepartmentOption } from "@/app/actions/departments"
 import { ANNOUNCEMENT_PATH } from "@/lib/announcements"
+import { USER_TYPE_LABELS } from "@/lib/user-types"
 
-const USER_TYPE_LABELS: Record<string, string> = {
-  teacher: "教師",
-  staff: "職員",
-  assistant: "助教",
-  student: "學生",
-}
 
 type Profile = {
   full_name: string | null

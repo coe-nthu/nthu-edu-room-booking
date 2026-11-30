@@ -1,6 +1,7 @@
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
 import Image from "next/image"
+import { ConflictReminder } from "@/components/conflict-reminder"
 
 export default async function DashboardLayout({
   children,
@@ -10,6 +11,7 @@ export default async function DashboardLayout({
   return (
     <SidebarProvider>
       <AppSidebar />
+      <ConflictReminder />
       <main className="flex-1 w-full">
         {/* Mobile-only sticky header with hamburger menu */}
         <div className="sticky top-0 z-40 flex items-center gap-3 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 px-4 py-3 md:hidden">

@@ -30,6 +30,7 @@ import {
   type ScheduleConflictRow,
 } from "@/app/actions/schedule-conflicts";
 import { toTaipeiTime } from "@/lib/utils";
+import { formatConflictDeadline } from "@/lib/schedule-conflict-deadline";
 
 const DAY_NAMES = ["日", "一", "二", "三", "四", "五", "六"];
 const STATUS_LABEL: Record<ScheduleConflictRow["status"], string> = {
@@ -37,6 +38,7 @@ const STATUS_LABEL: Record<ScheduleConflictRow["status"], string> = {
   moved: "已改到替代空間",
   cancelled: "已取消",
   kept: "維持原借用",
+  auto_cancelled: "逾期未處理，系統自動取消",
 };
 
 type Action = "move" | "cancel" | "keep";
@@ -184,6 +186,15 @@ export function ScheduleConflictBoard({
                       </span>
                     ) : (
                       <span className="text-muted-foreground">未通知</span>
+                    )}
+                    {row.reminder_week_at && (
+                      <div className="text-muted-foreground">一週前提醒 {format(toTaipeiTime(row.reminder_week_at), "MM/dd")}</div>
+                    )}
+                    {row.reminder_day_at && (
+                      <div className="text-muted-foreground">前一天提醒 {format(toTaipeiTime(row.reminder_day_at), "MM/dd")}</div>
+                    )}
+                    {tab === "open" && row.booking && (
+                      <div className="text-muted-foreground">期限 {formatConflictDeadline(row.booking.start_time)}</div>
                     )}
                   </td>
                   <td className="px-3 py-2">

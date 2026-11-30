@@ -4,7 +4,12 @@ import { createClient } from "@/utils/supabase/server";
 import { createServiceClient } from "@/utils/supabase/service";
 import { revalidatePath } from "next/cache";
 import { Room } from "@/utils/supabase/queries";
-import { ROOM_ADMIN_NOTE_MAX_LENGTH } from "@/lib/rooms";
+import {
+  normalizeAccessMethods,
+  ROOM_ACCESS_OTHER_MAX_LENGTH,
+  ROOM_ADMIN_NOTE_MAX_LENGTH,
+  ROOM_ALERT_MAX_LENGTH,
+} from "@/lib/rooms";
 import {
   getPrimaryRoomImage,
   getRoomImageStoragePath,
@@ -42,11 +47,30 @@ function normalizeRoomAdminNote(value: string | null | undefined) {
   return note;
 }
 
+function normalizeRoomAlert(value: string | null | undefined) {
+  const alert = value?.trim() || null;
+  if (alert && alert.length > ROOM_ALERT_MAX_LENGTH) {
+    throw new Error(`強力提醒最多 ${ROOM_ALERT_MAX_LENGTH} 字`);
+  }
+  return alert;
+}
+
+function normalizeRoomAccess(data: Partial<Room>) {
+  const accessMethods = normalizeAccessMethods(data.access_methods);
+  const other = accessMethods.includes("other") ? data.access_other?.trim() || null : null;
+  if (other && other.length > ROOM_ACCESS_OTHER_MAX_LENGTH) {
+    throw new Error(`「其他」進入方式說明最多 ${ROOM_ACCESS_OTHER_MAX_LENGTH} 字`);
+  }
+  return { access_methods: accessMethods, access_other: other };
+}
+
 export async function createRoom(data: Partial<Room>) {
   const supabase = await requireAdmin();
   const imageUrls = normalizeRoomImageList(data.image_urls, data.image_url);
   const primaryImageUrl = getPrimaryRoomImage(data.image_url, imageUrls);
   const adminNote = normalizeRoomAdminNote(data.admin_note);
+  const alertMessage = normalizeRoomAlert(data.alert_message);
+  const access = normalizeRoomAccess(data);
 
   const { error } = await supabase.from("rooms").insert({
     name: data.name,
@@ -62,6 +86,8 @@ export async function createRoom(data: Partial<Room>) {
     allow_noon: data.allow_noon ?? false,
     admin_only: data.admin_only ?? false,
     admin_note: adminNote,
+    alert_message: alertMessage,
+    ...access,
   });
 
   if (error) throw new Error(error.message);
@@ -74,6 +100,8 @@ export async function updateRoom(id: string, data: Partial<Room>) {
   const imageUrls = normalizeRoomImageList(data.image_urls, data.image_url);
   const primaryImageUrl = getPrimaryRoomImage(data.image_url, imageUrls);
   const adminNote = normalizeRoomAdminNote(data.admin_note);
+  const alertMessage = normalizeRoomAlert(data.alert_message);
+  const access = normalizeRoomAccess(data);
 
   const { error } = await supabase
     .from("rooms")
@@ -90,6 +118,8 @@ export async function updateRoom(id: string, data: Partial<Room>) {
       allow_noon: data.allow_noon,
       admin_only: data.admin_only,
       admin_note: adminNote,
+      alert_message: alertMessage,
+      ...access,
     })
     .eq("id", id);
 

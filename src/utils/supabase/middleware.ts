@@ -13,6 +13,8 @@ const publicPaths = [
   "/dashboard/downloads",
   "/dashboard/report",
   "/dashboard/report/records",
+  // Vercel Cron; the route checks CRON_SECRET itself.
+  "/api/cron",
 ];
 
 const adminPathsOpenToApprovers = ["/dashboard/admin/approver-review"];

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select"
 import { PlusCircle, Trash2, GripVertical } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { USER_TYPE_LABELS } from "@/lib/user-types"
 
 export type ApproverEntry = {
   user_id: string
@@ -34,12 +35,6 @@ interface RoomApproverEditorProps {
   isLoading?: boolean
 }
 
-const USER_TYPE_LABELS: Record<string, string> = {
-  teacher: "教師",
-  staff: "職員",
-  assistant: "助教",
-  student: "學生",
-}
 
 export function RoomApproverEditor({
   approvers,

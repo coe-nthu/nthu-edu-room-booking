@@ -11,7 +11,9 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
 import { Linkify } from "@/components/linkify";
-import { Users, Layers, ArrowLeft, StickyNote } from "lucide-react";
+import { Users, Layers, ArrowLeft, StickyNote, KeyRound } from "lucide-react";
+import { StrongAlertDialog } from "@/components/strong-alert-dialog";
+import { formatAccessMethods } from "@/lib/rooms";
 
 type SpaceBookingClientProps = {
   room: Room;
@@ -28,9 +30,21 @@ export function SpaceBookingClient({
     start: Date;
     end: Date;
   } | null>(null);
+  // 強力提醒：有設定才彈出，每次打開借用頁都要看一次
+  const alertMessage = room.alert_message?.trim() || "";
+  const [alertOpen, setAlertOpen] = useState(alertMessage.length > 0);
 
   return (
     <div className="space-y-6">
+      {alertMessage && (
+        <StrongAlertDialog
+          open={alertOpen}
+          title={`${room.name} 使用提醒`}
+          onConfirm={() => setAlertOpen(false)}
+        >
+          <Linkify text={alertMessage} className="text-lg font-semibold" />
+        </StrongAlertDialog>
+      )}
       <Button variant="ghost" asChild className="pl-0">
         <Link href="/dashboard/spaces">
           <ArrowLeft className="mr-2 h-4 w-4" /> 返回空間一覽
@@ -42,7 +56,7 @@ export function SpaceBookingClient({
         <section
           aria-labelledby="room-admin-note"
           data-testid="room-admin-note"
-          className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
+          className="rounded-lg border-[3px] border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
         >
           <h3
             id="room-admin-note"
@@ -75,6 +89,12 @@ export function SpaceBookingClient({
               <div className="flex items-center gap-2 text-muted-foreground">
                 <Layers className="h-4 w-4" />
                 <span className="text-sm">位於 {room.floor}</span>
+              </div>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <KeyRound className="h-4 w-4" />
+                <span className="text-sm" data-testid="room-access">
+                  進入方式：{formatAccessMethods(room)}
+                </span>
               </div>
               <div className="pt-2">
                 <span className="text-sm text-red-500 font-medium whitespace-nowrap">

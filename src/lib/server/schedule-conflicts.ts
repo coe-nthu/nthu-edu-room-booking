@@ -4,6 +4,7 @@ import { createServiceClient } from "@/utils/supabase/service";
 import type { SemesterSetting } from "@/utils/semester";
 import {
   findBlockingPeriod,
+  getBookingValidationError,
   periodOverlapsBooking,
   rangesOverlap,
   toUnavailablePeriods,
@@ -11,6 +12,11 @@ import {
 } from "@/lib/booking-validation";
 import { isDateInSemester } from "@/utils/semester";
 import { canAccessRoom } from "@/lib/rooms";
+import {
+  createApprovalSteps,
+  findOverlappingBookings,
+  handOverApprovalSteps,
+} from "@/lib/server/booking-workflow";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
@@ -209,4 +215,167 @@ export async function findAlternativeRooms(
   }
 
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Shared by the admin board, the booker's self-service page and the daily job.
+// ---------------------------------------------------------------------------
+
+const DAY_NAMES = ["日", "一", "二", "三", "四", "五", "六"];
+
+export function formatSlot(start: string, end: string) {
+  const fmt = (value: string, options: Intl.DateTimeFormatOptions) =>
+    new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, ...options });
+  return `${fmt(start, { year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" })} ${fmt(start, { hour: "2-digit", minute: "2-digit" })}–${fmt(end, { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+export function formatPeriod(period: UnavailablePeriod) {
+  return `每週${DAY_NAMES[period.day]} ${period.start}–${period.end}`;
+}
+
+export async function getUserEmail(client: ServiceClient, userId: string) {
+  const { data } = await client.auth.admin.getUserById(userId);
+  return data.user?.email ?? null;
+}
+
+export type MoveResult = { ok: true; roomName: string } | { ok: false; error: string };
+
+/**
+ * Move a conflicting booking to another room at the same time.
+ * Admins may pick any room they can book; a booker may only pick one of the
+ * free alternatives computed here (open to regular users, big enough, no
+ * class or booking at that time). The booking keeps its status: a pending one
+ * gets a fresh approval chain for the new room.
+ */
+export async function moveConflictBooking(
+  client: ServiceClient,
+  booking: ConflictBooking,
+  targetRoomId: string,
+  options: { byAdmin: boolean },
+): Promise<MoveResult> {
+  if (!["pending", "approved"].includes(booking.status)) {
+    return { ok: false, error: "此預約已取消或駁回" };
+  }
+  const { data: target } = await client
+    .from("rooms")
+    .select("id, name, unavailable_periods, room_type, is_active, allow_noon, admin_only")
+    .eq("id", targetRoomId)
+    .maybeSingle();
+  if (!target || target.id === booking.room_id || !canAccessRoom(target, options.byAdmin)) {
+    return { ok: false, error: "替代空間不可用" };
+  }
+  if (!options.byAdmin) {
+    const free = await findAlternativeRooms(client, booking.room_id, [booking], undefined, 1000);
+    if (!(free.get(booking.id) ?? []).some((room) => room.id === target.id)) {
+      return { ok: false, error: "此空間在該時段已無法借用，請重新整理後再選" };
+    }
+  }
+
+  const semesters = await getSemesters(client);
+  const blocked = getBookingValidationError(
+    { startTime: booking.start_time, endTime: booking.end_time },
+    target,
+    semesters,
+    true,
+  );
+  if (blocked) return { ok: false, error: `替代空間此時段不可借：${blocked}` };
+
+  const overlaps = await findOverlappingBookings(
+    client,
+    target.id,
+    [{ startTime: booking.start_time, endTime: booking.end_time }],
+    // Stricter than a normal request: any pending/approved booking blocks.
+    { id: booking.user_id, isAdmin: true },
+  );
+  if (overlaps.length > 0) return { ok: false, error: "替代空間此時段已有人借用" };
+
+  // A moved booking no longer belongs to its recurring request (that request
+  // is one room); keep pending steps with the request before detaching.
+  if (booking.status === "pending" && booking.recurrence_group_id) {
+    await handOverApprovalSteps(client, booking);
+  }
+  const { error } = await client
+    .from("bookings")
+    .update({
+      room_id: target.id,
+      recurrence_group_id: null,
+      recurrence_frequency: null,
+      recurrence_until: null,
+    })
+    .eq("id", booking.id)
+    .in("status", ["pending", "approved"]);
+  if (error?.code === "23P01") return { ok: false, error: "替代空間此時段已有人借用" };
+  if (error) return { ok: false, error: "更新預約失敗" };
+
+  if (booking.status === "pending") {
+    // Give this booking its own approval chain for the new room.
+    await client.from("booking_approval_steps").delete().eq("booking_id", booking.id);
+    try {
+      await createApprovalSteps(client, booking.id, target.id);
+    } catch (err) {
+      console.error("Error re-creating approval steps:", err);
+    }
+  }
+  return { ok: true, roomName: target.name };
+}
+
+/** Cancel a conflicting booking and stop its pending approval steps. */
+export async function cancelConflictBooking(
+  client: ServiceClient,
+  booking: ConflictBooking,
+  options: { status: "cancelled" | "cancelled_by_user"; reason: string | null; stepComment: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!["pending", "approved"].includes(booking.status)) {
+    return { ok: false, error: "此預約已取消或駁回" };
+  }
+  const { error } = await client
+    .from("bookings")
+    .update(
+      options.status === "cancelled"
+        ? { status: "cancelled", rejection_reason: options.reason }
+        : { status: "cancelled_by_user" },
+    )
+    .eq("id", booking.id)
+    .in("status", ["pending", "approved"]);
+  if (error) return { ok: false, error: "取消預約失敗" };
+
+  if (booking.status === "pending") {
+    try {
+      await handOverApprovalSteps(client, booking);
+    } catch (err) {
+      console.error("Failed to hand over approval steps:", err);
+    }
+  }
+  await client
+    .from("booking_approval_steps")
+    .update({ status: "skipped", decided_at: new Date().toISOString(), comment: options.stepComment })
+    .eq("booking_id", booking.id)
+    .eq("status", "pending");
+  return { ok: true };
+}
+
+export type ConflictCloseStatus = "moved" | "cancelled" | "kept" | "auto_cancelled";
+
+/** Close every open conflict of a booking (it may collide with several periods). */
+export async function closeBookingConflicts(
+  client: ServiceClient,
+  bookingId: string,
+  resolution: {
+    status: ConflictCloseStatus;
+    note: string | null;
+    resolvedRoomId?: string | null;
+    resolvedBy: string | null;
+  },
+) {
+  await client
+    .from("schedule_conflicts")
+    .update({
+      status: resolution.status,
+      resolution_note: resolution.note,
+      resolved_room_id: resolution.resolvedRoomId ?? null,
+      resolved_by: resolution.resolvedBy,
+      resolved_at: new Date().toISOString(),
+    })
+    .eq("booking_id", bookingId)
+    .eq("status", "open");
 }

@@ -47,6 +47,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { Skeleton } from "@/components/ui/skeleton";
+import { countMyOpenScheduleConflicts } from "@/app/actions/my-schedule-conflicts";
 
 const items = [
   {
@@ -150,6 +151,7 @@ export function AppSidebar() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [isApprover, setIsApprover] = useState(false);
+  const [myConflictCount, setMyConflictCount] = useState(0);
   const [mounted, setMounted] = useState(false);
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -174,16 +176,18 @@ export function AppSidebar() {
       if (!user) {
         setIsAdmin(false);
         setIsApprover(false);
+        setMyConflictCount(0);
         return;
       }
 
-      const [profileResult, approverResult] = await Promise.all([
+      const [profileResult, approverResult, conflictCount] = await Promise.all([
         supabase.from("profiles").select("role, full_name").eq("id", user.id).single(),
         supabase
           .from("room_approvers")
           .select("id")
           .eq("user_id", user.id)
           .limit(1),
+        countMyOpenScheduleConflicts().catch(() => 0),
       ]);
 
       if (isCancelled) return;
@@ -191,6 +195,7 @@ export function AppSidebar() {
       setIsAdmin(profileResult.data?.role === "admin");
       setDisplayName(profileResult.data?.full_name?.trim() || null);
       setIsApprover(!!approverResult.data && approverResult.data.length > 0);
+      setMyConflictCount(conflictCount);
     };
 
     checkAdmin();
@@ -238,6 +243,19 @@ export function AppSidebar() {
                   if (item.title === "我的預約" && !user) return false;
                   return true;
                 })
+                .flatMap((item) =>
+                  item.title === "我的預約" && myConflictCount > 0
+                    ? [
+                        item,
+                        {
+                          title: `課表衝突待處理（${myConflictCount}）`,
+                          url: "/dashboard/my-conflicts",
+                          icon: CalendarX2,
+                          highlight: true,
+                        },
+                      ]
+                    : [item],
+                )
                 .map((item) => (
                   <SidebarMenuItem key={item.title}>
                     <SidebarMenuButton

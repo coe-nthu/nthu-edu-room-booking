@@ -5,24 +5,28 @@ import { z } from "zod";
 import { createServiceClient } from "@/utils/supabase/service";
 import { requireAdmin } from "@/lib/server/auth";
 import {
+  cancelConflictBooking,
+  closeBookingConflicts,
   findAlternativeRooms,
   findScheduleConflicts,
+  formatPeriod,
+  formatSlot,
+  getUserEmail,
+  moveConflictBooking,
   normalizePeriod,
   type AlternativeRoom,
   type ScheduleConflict,
 } from "@/lib/server/schedule-conflicts";
-import { getBookingValidationError, type UnavailablePeriod } from "@/lib/booking-validation";
-import {
-  createApprovalSteps,
-  findOverlappingBookings,
-  handOverApprovalSteps,
-} from "@/lib/server/booking-workflow";
+import type { UnavailablePeriod } from "@/lib/booking-validation";
 import { sendMail } from "@/lib/server/mailer";
 import { clip, renderMail } from "@/lib/server/mail-templates";
-import { canAccessRoom } from "@/lib/rooms";
-import type { SemesterSetting } from "@/utils/semester";
+import {
+  CONFLICT_DISCLAIMER,
+  daysUntilBooking,
+  formatConflictDeadline,
+} from "@/lib/schedule-conflict-deadline";
 
-const DAY_NAMES = ["日", "一", "二", "三", "四", "五", "六"];
+const MY_CONFLICTS_PATH = "/dashboard/my-conflicts";
 const CONFLICTS_PATH = "/dashboard/admin/schedule-conflicts";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -33,21 +37,6 @@ const periodSchema = z.object({
   end: z.string().regex(/^\d{1,2}:\d{2}$/),
 });
 const uuid = z.string().uuid();
-
-function formatSlot(start: string, end: string) {
-  const fmt = (value: string, options: Intl.DateTimeFormatOptions) =>
-    new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, ...options });
-  return `${fmt(start, { year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" })} ${fmt(start, { hour: "2-digit", minute: "2-digit" })}–${fmt(end, { hour: "2-digit", minute: "2-digit" })}`;
-}
-
-function formatPeriod(period: UnavailablePeriod) {
-  return `每週${DAY_NAMES[period.day]} ${period.start}–${period.end}`;
-}
-
-async function getUserEmail(client: ReturnType<typeof createServiceClient>, userId: string) {
-  const { data } = await client.auth.admin.getUserById(userId);
-  return data.user?.email ?? null;
-}
 
 /**
  * Before saving a room's class schedule: which upcoming bookings would collide?
@@ -133,25 +122,30 @@ export async function registerScheduleConflicts(
         continue;
       }
 
+      const now = new Date();
       const rows = list.map((c) => ({
         label: formatSlot(c.booking.start_time, c.booking.end_time),
-        value: `${clip(c.booking.purpose, 60) || "（未填事由）"}；與課程時段 ${formatPeriod(c.period)} 重疊${
-          c.alternatives.length ? `；同時段可改借：${c.alternatives.slice(0, 3).map((a) => a.name).join("、")}` : ""
+        value: `${clip(c.booking.purpose, 60) || "（未填事由）"}；與課程時段 ${formatPeriod(c.period)} 重疊；處理期限 ${
+          daysUntilBooking(c.booking.start_time, now) <= 1 ? "今天 23:59（請立即處理）" : formatConflictDeadline(c.booking.start_time)
+        }${
+          c.alternatives.length ? `；同時段可改借（部分）：${c.alternatives.slice(0, 3).map((a) => a.name).join("、")}` : ""
         }`,
       }));
       const { html, text } = renderMail({
-        heading: "空間借用時段與上課課表衝突通知",
+        heading: "空間借用時段與上課課表衝突通知（請務必處理）",
         greeting: `${clip(list[0].booking.user_name, 50)} 您好：`,
         paragraphs: [
-          `${roomLabel} 已登記本學期上課課表，以下您先前登記的借用時段與上課時間重疊。`,
-          "院辦將與您聯繫協調替代空間或時段；您也可以先回覆院辦您希望的處理方式。在協調完成前，您的借用紀錄暫時保留。",
+          `${roomLabel} 已登記本學期上課課表，以下您先前登記的借用時段與上課時間重疊。依規定上課課表優先，您的借用必須讓出。`,
+          "請登入系統，到「我的課表衝突」頁面點選該筆借用，系統會列出同時段仍可借用的所有空間，您可以直接改借，或取消該筆借用。",
+          "逾期未處理者，系統將於借用當日自動取消該筆借用。",
         ],
         rows,
-        action: { label: "查看我的預約", path: "/dashboard/my-bookings" },
+        note: { label: "注意事項", value: CONFLICT_DISCLAIMER },
+        action: { label: "前往處理課表衝突", path: MY_CONFLICTS_PATH },
       });
       const result = await sendMail({
         to: email,
-        subject: `【空間借用異動通知】${room.name} 上課時段衝突（${list.length} 筆）`,
+        subject: `【請務必處理】${room.name} 借用時段與上課課表衝突（${list.length} 筆）`,
         html,
         text,
         tag: "schedule.conflict",
@@ -172,7 +166,9 @@ export async function registerScheduleConflicts(
 
 export type ScheduleConflictRow = {
   id: string;
-  status: "open" | "moved" | "cancelled" | "kept";
+  status: "open" | "moved" | "cancelled" | "kept" | "auto_cancelled";
+  reminder_week_at: string | null;
+  reminder_day_at: string | null;
   period: UnavailablePeriod;
   notified_at: string | null;
   notify_error: string | null;
@@ -203,7 +199,7 @@ export async function listScheduleConflicts(
   let query = client
     .from("schedule_conflicts")
     .select(
-      `id, status, period, notified_at, notify_error, resolution_note, resolved_at, created_at,
+      `id, status, period, notified_at, reminder_week_at, reminder_day_at, notify_error, resolution_note, resolved_at, created_at,
        room:rooms!schedule_conflicts_room_id_fkey (id, name, room_code),
        resolved_room:rooms!schedule_conflicts_resolved_room_id_fkey (id, name),
        booking:bookings (id, start_time, end_time, status, purpose, recurrence_group_id,
@@ -229,6 +225,8 @@ export async function listScheduleConflicts(
       status: row.status,
       period: row.period,
       notified_at: row.notified_at,
+      reminder_week_at: row.reminder_week_at,
+      reminder_day_at: row.reminder_day_at,
       notify_error: row.notify_error,
       resolution_note: row.resolution_note,
       resolved_at: row.resolved_at,
@@ -304,99 +302,39 @@ export async function resolveScheduleConflict(
 
   const { data: originalRoom } = await client.from("rooms").select("name").eq("id", conflict.room_id).maybeSingle();
   const slot = formatSlot(booking.start_time, booking.end_time);
-  const now = new Date().toISOString();
   let resolvedRoomName: string | null = null;
 
-  if (action.action === "move" || action.action === "cancel") {
-    if (!["pending", "approved"].includes(booking.status)) {
-      return { ok: false, error: "此預約已取消或駁回，請改用「維持原狀」結案" };
-    }
-  }
-
   if (action.action === "move") {
-    const { data: target } = await client
-      .from("rooms")
-      .select("id, name, unavailable_periods, room_type, is_active, allow_noon, admin_only")
-      .eq("id", action.roomId)
-      .maybeSingle();
-    if (!target || target.id === booking.room_id || !canAccessRoom(target, true)) {
-      return { ok: false, error: "替代空間不可用" };
+    const moved = await moveConflictBooking(client, booking, action.roomId, { byAdmin: true });
+    if (!moved.ok) {
+      return {
+        ok: false,
+        error: moved.error === "此預約已取消或駁回" ? "此預約已取消或駁回，請改用「維持原狀」結案" : moved.error,
+      };
     }
-    const { data: semesterData } = await client.from("semester_settings").select("*");
-    const blocked = getBookingValidationError(
-      { startTime: booking.start_time, endTime: booking.end_time },
-      target,
-      (semesterData ?? []) as SemesterSetting[],
-      true,
-    );
-    if (blocked) return { ok: false, error: `替代空間此時段不可借：${blocked}` };
-    const overlaps = await findOverlappingBookings(
-      client,
-      target.id,
-      [{ startTime: booking.start_time, endTime: booking.end_time }],
-      { id: booking.user_id, isAdmin: true },
-    );
-    if (overlaps.length > 0) return { ok: false, error: "替代空間此時段已有人借用" };
-
-    // A moved booking no longer belongs to its recurring request (that request
-    // is one room); keep pending steps with the request before detaching.
-    if (booking.status === "pending" && booking.recurrence_group_id) {
-      await handOverApprovalSteps(client, booking);
-    }
-    const { error } = await client
-      .from("bookings")
-      .update({
-        room_id: target.id,
-        recurrence_group_id: null,
-        recurrence_frequency: null,
-        recurrence_until: null,
-      })
-      .eq("id", booking.id)
-      .in("status", ["pending", "approved"]);
-    if (error?.code === "23P01") return { ok: false, error: "替代空間此時段已有人借用" };
-    if (error) return { ok: false, error: "更新預約失敗" };
-
-    if (booking.status === "pending") {
-      // A pending member of a recurring request leaves the request: hand the
-      // request's approval chain to another pending member first, then give
-      // this booking its own chain for the new room.
-      await client.from("booking_approval_steps").delete().eq("booking_id", booking.id);
-      try {
-        await createApprovalSteps(client, booking.id, target.id);
-      } catch (err) {
-        console.error("Error re-creating approval steps:", err);
-      }
-    }
-    resolvedRoomName = target.name;
+    resolvedRoomName = moved.roomName;
   }
 
   if (action.action === "cancel") {
-    const { error } = await client
-      .from("bookings")
-      .update({ status: "cancelled", rejection_reason: action.note })
-      .eq("id", booking.id)
-      .in("status", ["pending", "approved"]);
-    if (error) return { ok: false, error: "取消預約失敗" };
-    if (booking.status === "pending") await handOverApprovalSteps(client, booking);
-    await client
-      .from("booking_approval_steps")
-      .update({ status: "skipped", decided_at: now, comment: "上課課表衝突，管理員取消" })
-      .eq("booking_id", booking.id)
-      .eq("status", "pending");
+    const cancelled = await cancelConflictBooking(client, booking, {
+      status: "cancelled",
+      reason: action.note,
+      stepComment: "上課課表衝突，管理員取消",
+    });
+    if (!cancelled.ok) {
+      return {
+        ok: false,
+        error: cancelled.error === "此預約已取消或駁回" ? "此預約已取消或駁回，請改用「維持原狀」結案" : cancelled.error,
+      };
+    }
   }
 
-  // Close every open conflict of this booking (it may collide with several periods).
-  await client
-    .from("schedule_conflicts")
-    .update({
-      status: action.action === "move" ? "moved" : action.action === "cancel" ? "cancelled" : "kept",
-      resolution_note: action.note?.trim() || null,
-      resolved_room_id: action.action === "move" ? action.roomId : null,
-      resolved_by: user.id,
-      resolved_at: now,
-    })
-    .eq("booking_id", booking.id)
-    .eq("status", "open");
+  await closeBookingConflicts(client, booking.id, {
+    status: action.action === "move" ? "moved" : action.action === "cancel" ? "cancelled" : "kept",
+    note: action.note?.trim() || null,
+    resolvedRoomId: action.action === "move" ? action.roomId : null,
+    resolvedBy: user.id,
+  });
 
   if ((action.action === "move" || action.action === "cancel") && action.notify) {
     const email = await getUserEmail(client, booking.user_id);
@@ -431,6 +369,7 @@ export async function resolveScheduleConflict(
   }
 
   revalidatePath(CONFLICTS_PATH);
+  revalidatePath(MY_CONFLICTS_PATH);
   revalidatePath("/dashboard/admin/approvals");
   return { ok: true };
 }
