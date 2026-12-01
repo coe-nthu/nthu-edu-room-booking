@@ -1,6 +1,9 @@
 import { createServiceClient } from "@/utils/supabase/service";
 import { canUserCancelBooking } from "@/lib/booking-cancellation";
-import { handOverApprovalSteps } from "@/lib/server/booking-workflow";
+import {
+  closeConflictsOfWithdrawnBookings,
+  handOverApprovalSteps,
+} from "@/lib/server/booking-workflow";
 import { authErrorStatus, requireUser } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
@@ -80,6 +83,8 @@ export async function POST(
       stepUpdateError,
     );
   }
+
+  await closeConflictsOfWithdrawnBookings(supabaseAdmin, [bookingId], "借用人已於「我的預約」取消");
 
   return NextResponse.json({ success: true });
 }

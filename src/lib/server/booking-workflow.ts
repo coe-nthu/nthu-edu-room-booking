@@ -192,8 +192,32 @@ export async function rejectBookingRequest(
     related.map((booking) => booking.id),
     stepComment,
   );
+  await closeConflictsOfWithdrawnBookings(
+    client,
+    rejected.map((row) => row.id),
+    "預約已被駁回",
+  );
 
   return (rejected ?? []).map((row) => row.id);
+}
+
+/**
+ * A booking that was cancelled or rejected has no class-schedule conflict
+ * left to resolve: close its open conflict records right away (otherwise the
+ * admin list shows them until the daily job runs). Never blocks the caller.
+ */
+export async function closeConflictsOfWithdrawnBookings(
+  client: ServiceClient,
+  bookingIds: string[],
+  note: string,
+) {
+  if (bookingIds.length === 0) return;
+  const { error } = await client
+    .from("schedule_conflicts")
+    .update({ status: "cancelled", resolution_note: note, resolved_at: new Date().toISOString() })
+    .in("booking_id", bookingIds)
+    .eq("status", "open");
+  if (error) console.error("Failed to close schedule conflicts of withdrawn bookings:", error);
 }
 
 /** Create the multi-level approval steps configured for a room. */

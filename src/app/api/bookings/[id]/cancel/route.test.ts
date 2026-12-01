@@ -70,6 +70,14 @@ describe("POST /api/bookings/[id]/cancel", () => {
         args: [{ status: "cancelled_by_user" }],
       }),
     );
+    // Its open class-schedule conflicts are closed right away.
+    expect(serviceCalls).toContainEqual(
+      expect.objectContaining({
+        table: "schedule_conflicts",
+        method: "update",
+        args: [expect.objectContaining({ status: "cancelled" })],
+      }),
+    );
     expect(serviceCalls).toContainEqual(
       expect.objectContaining({
         table: "booking_approval_steps",
