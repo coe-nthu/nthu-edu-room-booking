@@ -181,3 +181,20 @@ export function checkDateRestrictions(
   }
 }
 
+
+/** 下學期課表確認前的借用屬「預登記」：日期落在尚未開始的學期內 */
+export const PRE_REGISTRATION_NOTICE =
+  '此日期屬於尚未開始的學期，該學期課表確認前，所有借用皆為「預登記」。' +
+  '課表公布（含加退選調整）後，若與上課時段重疊，上課優先、借用須讓出；' +
+  '系統會以 email 及登入提醒通知您，請於期限內到「我的課表衝突」自行改借其他空間或取消。'
+
+export function isDateInUpcomingSemester(
+  date: Date,
+  semesters: SemesterSetting[],
+  now: Date = new Date(),
+): boolean {
+  const today = toTaipeiDateString(now)
+  return semesters.some(
+    (semester) => semester.start_date.slice(0, 10) > today && isDateInSemester(date, semester),
+  )
+}

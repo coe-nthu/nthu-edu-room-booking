@@ -2,7 +2,11 @@
 
 import { useState } from "react";
 import { Room } from "@/utils/supabase/queries";
-import { SemesterSetting } from "@/utils/semester";
+import {
+  SemesterSetting,
+  PRE_REGISTRATION_NOTICE,
+  isDateInUpcomingSemester,
+} from "@/utils/semester";
 import { BookingWidget } from "./booking-widget";
 import { RoomTimetable } from "@/components/booking/room-timetable";
 import { RoomImageGallery } from "./room-detail-image";
@@ -11,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
 import { Linkify } from "@/components/linkify";
-import { Users, Layers, ArrowLeft, StickyNote, KeyRound } from "lucide-react";
+import { Users, Layers, ArrowLeft, StickyNote, KeyRound, CalendarClock } from "lucide-react";
 import { StrongAlertDialog } from "@/components/strong-alert-dialog";
 import { formatAccessMethods } from "@/lib/rooms";
 
@@ -33,6 +37,11 @@ export function SpaceBookingClient({
   // 強力提醒：有設定才彈出，每次打開借用頁都要看一次
   const alertMessage = room.alert_message?.trim() || "";
   const [alertOpen, setAlertOpen] = useState(alertMessage.length > 0);
+  // 選到尚未開始學期的日期 → 預登記提醒（Meeting 空間沒有課表，不需要）
+  const isPreRegistration =
+    !!selectedSlot &&
+    room.room_type !== "Meeting" &&
+    isDateInUpcomingSemester(selectedSlot.start, semesters);
 
   return (
     <div className="space-y-6">
@@ -115,6 +124,19 @@ export function SpaceBookingClient({
               selectedSlot={selectedSlot}
               onChange={setSelectedSlot}
             />
+            {isPreRegistration && (
+              <div
+                role="note"
+                data-testid="pre-registration-notice"
+                className="mt-4 flex gap-2 rounded-lg border-2 border-sky-400 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-700 dark:bg-sky-950/40 dark:text-sky-50"
+              >
+                <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" />
+                <p>
+                  <strong>預登記提醒：</strong>
+                  {PRE_REGISTRATION_NOTICE}
+                </p>
+              </div>
+            )}
           </div>
 
           <Separator className="my-4" />

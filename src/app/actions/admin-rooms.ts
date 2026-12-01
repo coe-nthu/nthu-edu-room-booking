@@ -16,6 +16,7 @@ import {
   normalizeRoomImageList,
   ROOM_IMAGES_BUCKET,
 } from "@/lib/room-images";
+import { closeObsoleteScheduleConflicts } from "@/lib/server/schedule-conflict-cleanup";
 
 // Check if user is admin
 async function requireAdmin() {
@@ -124,9 +125,31 @@ export async function updateRoom(id: string, data: Partial<Room>) {
     .eq("id", id);
 
   if (error) throw new Error(error.message);
+
+  // 加退選後課表刪改：已不存在的上課時段，其未處理衝突自動結案並通知借用人
+  let closedConflicts = 0;
+  if (data.unavailable_periods !== undefined) {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const cleanup = await closeObsoleteScheduleConflicts(
+        createServiceClient(),
+        id,
+        data.unavailable_periods,
+        user?.id ?? null,
+      );
+      closedConflicts = cleanup.closed;
+      if (cleanup.closed > 0) revalidatePath("/dashboard/admin/schedule-conflicts");
+    } catch (cleanupError) {
+      console.error("Failed to close obsolete schedule conflicts:", cleanupError);
+    }
+  }
+
   revalidatePath("/dashboard/admin/rooms");
   revalidatePath("/dashboard/spaces");
   revalidatePath(`/dashboard/spaces/${id}`);
+  return { closedConflicts };
 }
 
 export async function toggleRoomStatus(id: string, isActive: boolean) {

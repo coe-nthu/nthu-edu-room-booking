@@ -413,7 +413,10 @@ export function RoomFormDialog({
       // We'll handle this via a page reload for simplicity
       toast.success("已新增空間")
     } else if (room) {
-      await updateRoom(room.id, data)
+      const { closedConflicts } = await updateRoom(room.id, data)
+      if (closedConflicts > 0) {
+        toast.info(`課表已移除的時段：${closedConflicts} 筆未處理衝突已自動結案（借用維持原狀）`)
+      }
       // Save approvers
       const validApprovers = approvers.filter(a => a.user_id)
       await setRoomApprovers(room.id, validApprovers)
