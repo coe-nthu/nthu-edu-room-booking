@@ -262,8 +262,10 @@ export const BOOKING_CHANGED_ERROR = "此預約狀態已變更，請重新整理
  * Move a conflicting booking to another room at the same time.
  * Admins may pick any room they can book; a booker may only pick one of the
  * free alternatives computed here (open to regular users, big enough, no
- * class or booking at that time). The booking keeps its status: a pending one
- * gets a fresh approval chain for the new room.
+ * class or booking at that time).
+ * Approval: a move by an admin keeps the status (the admin decided it); a
+ * booker's own move is a new request for that room, so it goes back to
+ * "pending" with a fresh approval chain, even if it was approved.
  */
 export async function moveConflictBooking(
   client: ServiceClient,
@@ -310,10 +312,12 @@ export async function moveConflictBooking(
   );
   if (overlaps.length > 0) return { ok: false, error: "替代空間此時段已有人借用" };
 
+  const nextStatus = options.byAdmin ? booking.status : "pending";
   const { data: updated, error } = await client
     .from("bookings")
     .update({
       room_id: target.id,
+      status: nextStatus,
       recurrence_group_id: null,
       recurrence_frequency: null,
       recurrence_until: null,
@@ -330,16 +334,17 @@ export async function moveConflictBooking(
   if (!updated || updated.length === 0) return { ok: false, error: BOOKING_CHANGED_ERROR };
 
   // A moved booking no longer belongs to its recurring request (that request
-  // is one room); its pending steps stay with the rest of the request.
-  if (booking.status === "pending" && booking.recurrence_group_id) {
+  // is one room); the request's approval steps stay with the rest of it.
+  const needsNewChain = nextStatus === "pending";
+  if (needsNewChain && booking.recurrence_group_id) {
     try {
-      await handOverApprovalSteps(client, booking);
+      await handOverApprovalSteps(client, booking, booking.status === "approved" ? ["pending", "approved"] : ["pending"]);
     } catch (err) {
       console.error("Failed to hand over approval steps:", err);
     }
   }
 
-  if (booking.status === "pending") {
+  if (needsNewChain) {
     // Give this booking its own approval chain for the new room.
     await client.from("booking_approval_steps").delete().eq("booking_id", booking.id);
     try {

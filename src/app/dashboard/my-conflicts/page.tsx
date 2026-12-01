@@ -16,7 +16,7 @@ export default async function MyConflictsPage() {
           <h2 className="text-2xl font-bold tracking-tight">我的課表衝突</h2>
         </div>
         <p className="text-sm text-muted-foreground">
-          以下借用的時段，原空間已排定上課。請點選同時段仍可借用的空間直接改借，或取消該筆借用。
+          以下借用的時段，原空間已排定上課。請點選同時段仍可借用的空間直接改借（改借後需重新審核），或取消該筆借用。
         </p>
       </header>
 

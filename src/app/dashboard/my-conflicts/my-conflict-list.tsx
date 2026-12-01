@@ -54,7 +54,7 @@ export function MyConflictList({ conflicts }: { conflicts: MyScheduleConflict[] 
           ? await moveMyConflictBooking(pending.conflict.bookingId, pending.roomId)
           : await cancelMyConflictBooking(pending.conflict.bookingId);
       if (result.ok) {
-        toast.success(pending.kind === "move" ? `已改借「${pending.roomName}」` : "已取消此筆借用");
+        toast.success(pending.kind === "move" ? `已改借「${pending.roomName}」，已重新送出審核` : "已取消此筆借用");
         setPending(null);
         router.refresh();
       } else {
@@ -153,7 +153,7 @@ export function MyConflictList({ conflicts }: { conflicts: MyScheduleConflict[] 
             <AlertDialogDescription>
               {pending &&
                 (pending.kind === "move"
-                  ? `將 ${formatSlot(pending.conflict.start_time, pending.conflict.end_time)} 的借用從「${pending.conflict.room.name}」改到「${pending.roomName}」，時間不變。`
+                  ? `將 ${formatSlot(pending.conflict.start_time, pending.conflict.end_time)} 的借用從「${pending.conflict.room.name}」改到「${pending.roomName}」，時間不變。改借後需重新審核（狀態改為待審核）。`
                   : `取消 ${formatSlot(pending.conflict.start_time, pending.conflict.end_time)} 在「${pending.conflict.room.name}」的借用？取消後無法復原。`)}
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -145,7 +145,7 @@ export async function moveMyConflictBooking(bookingId: string, roomId: string): 
   if (!moved.ok) return moved;
   await closeBookingConflicts(client, booking.id, {
     status: "moved",
-    note: `借用人自行改借至「${moved.roomName}」`,
+    note: `借用人自行改借至「${moved.roomName}」（重新送審）`,
     resolvedRoomId: roomId,
     resolvedBy: user.id,
   });

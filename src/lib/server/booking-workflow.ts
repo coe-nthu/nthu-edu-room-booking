@@ -310,6 +310,8 @@ export async function findOverlappingBookings(
 export async function handOverApprovalSteps(
   client: ServiceClient,
   booking: Pick<RelatedBooking, "id" | "recurrence_group_id">,
+  /** Which members may take the steps over (approved ones keep the request's approval record). */
+  statuses: string[] = ["pending"],
 ): Promise<string | null> {
   if (!booking.recurrence_group_id) return null;
 
@@ -323,7 +325,7 @@ export async function handOverApprovalSteps(
     .from("bookings")
     .select("id")
     .eq("recurrence_group_id", booking.recurrence_group_id)
-    .eq("status", "pending")
+    .in("status", statuses)
     .neq("id", booking.id)
     .order("start_time", { ascending: true })
     .limit(1)
