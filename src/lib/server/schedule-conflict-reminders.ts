@@ -35,6 +35,8 @@ type Entry = {
 };
 
 export type ReminderSummary = {
+  /** No semester is configured: nothing can be verified, so the job did nothing. */
+  skippedNoSemester?: true;
   /** Open conflicts closed because the booking or class schedule changed. */
   lifted: number;
   week: number;
@@ -61,6 +63,18 @@ export async function runScheduleConflictReminders(
   client: ServiceClient = createServiceClient(),
 ): Promise<ReminderSummary> {
   const summary: ReminderSummary = { lifted: 0, week: 0, day: 0, autoCancelled: 0, closedAlreadyCancelled: 0, mailFailed: 0 };
+
+  // Class schedules only apply inside a semester. With no semester configured
+  // (e.g. settings cleared by mistake) no conflict can be verified: do not
+  // remind or cancel anything.
+  const { count: semesterCount, error: semesterError } = await client
+    .from("semester_settings")
+    .select("id", { count: "exact", head: true });
+  if (semesterError) throw new Error(semesterError.message);
+  if (!semesterCount) {
+    console.warn("schedule-conflict reminders skipped: no semester settings");
+    return { ...summary, skippedNoSemester: true };
+  }
 
   // Booking edited/moved, class removed, or out of semester → no longer a conflict.
   // If this check fails the job stops here rather than act on stale records.

@@ -69,6 +69,28 @@ describe("moveConflictBooking", () => {
   });
 });
 
+describe("moveConflictBooking status guard", () => {
+  it("only moves a booking that still has the status it was loaded with", async () => {
+    const { client, calls } = createSupabaseQueryMock({
+      rooms: [
+        {
+          data: { id: "room-b", name: "B", unavailable_periods: [], room_type: "Teaching", is_active: true, allow_noon: true, admin_only: false },
+          error: null,
+        },
+      ],
+      semester_settings: [{ data: semesterRows, error: null }],
+      bookings: [
+        { data: [], error: null },
+        { data: [], error: null }, // loaded as pending, approved meanwhile → no row matches
+      ],
+    });
+    const result = await moveConflictBooking(client as unknown as Client, booking, "room-b", { byAdmin: true });
+    expect(result).toEqual({ ok: false, error: BOOKING_CHANGED_ERROR });
+    expect(calls).toContainEqual(expect.objectContaining({ table: "bookings", method: "eq", args: ["status", "pending"] }));
+    expect(calls.some((c) => c.table === "booking_approval_steps")).toBe(false);
+  });
+});
+
 describe("liftStaleConflicts", () => {
   it("closes only the conflicts that no longer hold", async () => {
     const period = { day: 1, start: "10:00", end: "12:00" };

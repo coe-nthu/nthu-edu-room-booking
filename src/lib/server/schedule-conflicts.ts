@@ -320,11 +320,13 @@ export async function moveConflictBooking(
     })
     .eq("id", booking.id)
     .eq("room_id", booking.room_id)
-    .in("status", ["pending", "approved"])
+    // Same status as loaded: if it was approved/rejected/cancelled meanwhile,
+    // the approval-chain handling below would no longer fit.
+    .eq("status", booking.status)
     .select("id");
   if (error?.code === "23P01") return { ok: false, error: "替代空間此時段已有人借用" };
   if (error) return { ok: false, error: "更新預約失敗" };
-  // Cancelled, rejected or moved by someone else in the meantime.
+  // Cancelled, rejected, approved or moved by someone else in the meantime.
   if (!updated || updated.length === 0) return { ok: false, error: BOOKING_CHANGED_ERROR };
 
   // A moved booking no longer belongs to its recurring request (that request
