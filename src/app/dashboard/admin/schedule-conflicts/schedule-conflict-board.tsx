@@ -39,6 +39,7 @@ const STATUS_LABEL: Record<ScheduleConflictRow["status"], string> = {
   cancelled: "已取消",
   kept: "維持原借用",
   auto_cancelled: "逾期未處理，系統自動取消",
+  lifted: "課表或預約已異動，衝突解除",
 };
 
 type Action = "move" | "cancel" | "keep";

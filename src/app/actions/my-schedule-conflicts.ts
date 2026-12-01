@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createServiceClient } from "@/utils/supabase/service";
-import { getAuthContext, requireUser } from "@/lib/server/auth";
+import { AuthError, getAuthContext, requireApprovedUser, requireUser } from "@/lib/server/auth";
 import {
   cancelConflictBooking,
   closeBookingConflicts,
@@ -104,8 +104,18 @@ export async function listMyScheduleConflicts(): Promise<MyScheduleConflict[]> {
   return result.sort((a, b) => a.start_time.localeCompare(b.start_time));
 }
 
-async function loadMyConflictBooking(bookingId: string) {
-  const { user } = await requireUser();
+/**
+ * Moving books another room, so it needs an approved account (same as any new
+ * booking); cancelling or viewing one's own booking only needs to be signed in.
+ */
+async function loadMyConflictBooking(bookingId: string, options: { approved: boolean }) {
+  let user;
+  try {
+    ({ user } = options.approved ? await requireApprovedUser() : await requireUser());
+  } catch (err) {
+    if (err instanceof AuthError && err.status === 403) return { error: err.message } as const;
+    throw err;
+  }
   if (!uuid.safeParse(bookingId).success) return { error: "找不到此預約" } as const;
   const client = createServiceClient();
   const { data: booking } = await client
@@ -126,7 +136,7 @@ async function loadMyConflictBooking(bookingId: string) {
 
 /** The booker moves their own conflicting booking to a free room at the same time. */
 export async function moveMyConflictBooking(bookingId: string, roomId: string): Promise<Result<{ roomName: string }>> {
-  const loaded = await loadMyConflictBooking(bookingId);
+  const loaded = await loadMyConflictBooking(bookingId, { approved: true });
   if ("error" in loaded) return { ok: false, error: loaded.error as string };
   if (!uuid.safeParse(roomId).success) return { ok: false, error: "替代空間不可用" };
   const { client, user, booking } = loaded;
@@ -147,7 +157,7 @@ export async function moveMyConflictBooking(bookingId: string, roomId: string): 
 
 /** The booker gives up their conflicting booking. */
 export async function cancelMyConflictBooking(bookingId: string): Promise<Result> {
-  const loaded = await loadMyConflictBooking(bookingId);
+  const loaded = await loadMyConflictBooking(bookingId, { approved: false });
   if ("error" in loaded) return { ok: false, error: loaded.error as string };
   const { client, user, booking } = loaded;
 

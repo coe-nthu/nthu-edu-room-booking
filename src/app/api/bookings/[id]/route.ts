@@ -9,6 +9,10 @@ import {
   createApprovalSteps,
   findOverlappingBookings,
 } from "@/lib/server/booking-workflow";
+import {
+  LIFTED_BY_EDIT_NOTE,
+  liftStaleConflicts,
+} from "@/lib/server/schedule-conflicts";
 
 const updateBookingSchema = z.object({
   roomId: z.string().uuid(),
@@ -147,6 +151,20 @@ export async function PUT(
           console.error("Error re-creating approval steps:", err);
         }
       }
+    }
+
+    // The edited booking passed the class-schedule check of its (new) room and
+    // time, so a class-schedule conflict recorded for the old room/time is
+    // gone: close it, otherwise the daily job would remind or cancel it.
+    try {
+      await liftStaleConflicts(db, {
+        bookingIds: [id],
+        note: LIFTED_BY_EDIT_NOTE,
+        resolvedBy: user.id,
+      });
+    } catch (err) {
+      // The daily job re-checks every open conflict before acting on it.
+      console.error("Failed to close schedule conflicts of edited booking:", err);
     }
 
     return NextResponse.json(updatedBooking);

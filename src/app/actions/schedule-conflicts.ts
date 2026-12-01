@@ -78,20 +78,30 @@ export async function registerScheduleConflicts(
   );
   if (conflicts.length === 0) return { ok: true, recorded: 0, notified: 0, failed: 0 };
 
-  const { data: inserted, error } = await client
-    .from("schedule_conflicts")
-    .upsert(
-      conflicts.map((conflict) => ({
-        room_id: roomId,
-        booking_id: conflict.booking.id,
-        period: normalizePeriod(conflict.period),
-        created_by: user.id,
-      })),
-      { onConflict: "booking_id,period", ignoreDuplicates: true },
-    )
-    .select("id, booking_id, period");
-  if (error) {
-    console.error("Error recording schedule conflicts:", error);
+  // Only one open record per booking + period (partial unique index). Closed
+  // records stay as history, so a class added back gets a fresh record.
+  const rowsToInsert = conflicts.map((conflict) => ({
+    room_id: roomId,
+    booking_id: conflict.booking.id,
+    period: normalizePeriod(conflict.period),
+    created_by: user.id,
+  }));
+  let inserted: { id: string; booking_id: string; period: unknown }[] = [];
+  const bulk = await client.from("schedule_conflicts").insert(rowsToInsert).select("id, booking_id, period");
+  if (!bulk.error) {
+    inserted = bulk.data ?? [];
+  } else if (bulk.error.code === "23505") {
+    // Another save recorded some of them at the same moment: insert one by one, skip those.
+    for (const row of rowsToInsert) {
+      const single = await client.from("schedule_conflicts").insert(row).select("id, booking_id, period").maybeSingle();
+      if (single.data) inserted.push(single.data);
+      else if (single.error && single.error.code !== "23505") {
+        console.error("Error recording schedule conflicts:", single.error);
+        return { ok: false, error: "記錄衝突失敗" };
+      }
+    }
+  } else {
+    console.error("Error recording schedule conflicts:", bulk.error);
     return { ok: false, error: "記錄衝突失敗" };
   }
 
@@ -170,7 +180,7 @@ export async function registerScheduleConflicts(
 
 export type ScheduleConflictRow = {
   id: string;
-  status: "open" | "moved" | "cancelled" | "kept" | "auto_cancelled";
+  status: "open" | "moved" | "cancelled" | "kept" | "auto_cancelled" | "lifted";
   reminder_week_at: string | null;
   reminder_day_at: string | null;
   period: UnavailablePeriod;

@@ -1,6 +1,6 @@
 -- S2: Security hardening (RLS-01/02/03/04/06/07, MR-01, DB-05)
 -- All writes to bookings / booking_approval_steps now go through the Next.js
--- server (validated, then written with the service role). See IMPLEMENTATION_PLAN.md.
+-- server (validated, then written with the service role).
 
 -- ---------------------------------------------------------------------------
 -- 0. Pre-flight: refuse to continue if approved bookings already overlap.

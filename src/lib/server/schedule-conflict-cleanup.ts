@@ -8,31 +8,28 @@ import {
   toUnavailablePeriods,
   type UnavailablePeriod,
 } from "@/lib/booking-validation";
-import {
-  formatPeriod,
-  formatSlot,
-  getUserEmail,
-  normalizePeriod,
-} from "@/lib/server/schedule-conflicts";
+import { formatPeriod, formatSlot, getUserEmail } from "@/lib/server/schedule-conflicts";
+import { normalizePeriod, periodKey } from "@/lib/schedule-conflict-check";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
 export const OBSOLETE_CONFLICT_NOTE = "課表已調整（加退選），此上課時段已不存在，借用維持原狀";
 
-const periodKey = (period: UnavailablePeriod) => JSON.stringify(normalizePeriod(period));
-
 /**
  * Called after a room's class schedule is saved. Open conflicts whose class
  * period is no longer in the schedule (e.g. a course dropped or moved after
- * add/drop) are closed as "kept", so the booker is no longer reminded or
- * auto-cancelled. Bookers who had been notified and whose booking no longer
- * touches any class get one "conflict lifted" email.
+ * add/drop) are closed as "lifted", so the booker is no longer reminded or
+ * auto-cancelled. If the same class is added back later, the conflict is
+ * detected and notified again. Bookers who had been notified, whose booking
+ * is still upcoming in this room and no longer touches any class get one
+ * "conflict lifted" email.
  */
 export async function closeObsoleteScheduleConflicts(
   client: ServiceClient,
   roomId: string,
   periodsInput: unknown,
   resolvedBy: string | null,
+  now: Date = new Date(),
 ): Promise<{ closed: number; notified: number }> {
   const periods = toUnavailablePeriods(periodsInput).map(normalizePeriod);
   const current = new Set(periods.map(periodKey));
@@ -47,25 +44,30 @@ export async function closeObsoleteScheduleConflicts(
   const obsolete = (open ?? []).filter((row) => !current.has(periodKey(row.period as UnavailablePeriod)));
   if (obsolete.length === 0) return { closed: 0, notified: 0 };
 
-  const { data: closedRows, error: closeError } = await client
+  const { data: updatedRows, error: closeError } = await client
     .from("schedule_conflicts")
     .update({
-      status: "kept",
+      status: "lifted",
       resolution_note: OBSOLETE_CONFLICT_NOTE,
       resolved_by: resolvedBy,
-      resolved_at: new Date().toISOString(),
+      resolved_at: now.toISOString(),
     })
     .in("id", obsolete.map((row) => row.id))
     .eq("status", "open")
     .select("id, booking_id");
   if (closeError) throw new Error(closeError.message);
-  const closed = closedRows ?? [];
+  const closed = updatedRows ?? [];
   if (closed.length === 0) return { closed: 0, notified: 0 };
 
+  // Only rows this call actually closed count (a parallel save may have closed others).
+  const closedIds = new Set(closed.map((row) => row.id));
+  const closedRows = obsolete.filter((row) => closedIds.has(row.id));
+
   // Who should hear that the conflict is gone: the booking was notified before,
-  // has no other open conflict, still stands, and no longer overlaps any class.
-  const bookingIds = [...new Set(closed.map((row) => row.booking_id))];
-  const notifiedBefore = new Set(obsolete.filter((row) => row.notified_at).map((row) => row.booking_id));
+  // has no other open conflict, still stands in this room and is still ahead,
+  // and no longer overlaps any class.
+  const bookingIds = [...new Set(closedRows.map((row) => row.booking_id))];
+  const notifiedBefore = new Set(closedRows.filter((row) => row.notified_at).map((row) => row.booking_id));
   const stillOpen = new Set(
     (open ?? []).filter((row) => current.has(periodKey(row.period as UnavailablePeriod))).map((row) => row.booking_id),
   );
@@ -73,7 +75,9 @@ export async function closeObsoleteScheduleConflicts(
     .from("bookings")
     .select("id, user_id, start_time, end_time, status, purpose")
     .in("id", bookingIds)
-    .in("status", ["pending", "approved"]);
+    .eq("room_id", roomId)
+    .in("status", ["pending", "approved"])
+    .gt("end_time", now.toISOString());
   const lifted = (bookings ?? []).filter(
     (booking) =>
       notifiedBefore.has(booking.id) &&
@@ -86,7 +90,11 @@ export async function closeObsoleteScheduleConflicts(
 
   const { data: room } = await client.from("rooms").select("name, room_code").eq("id", roomId).maybeSingle();
   const roomLabel = room ? (room.room_code ? `${room.name}（${room.room_code}）` : room.name) : "空間";
-  const removedPeriods = new Map(obsolete.map((row) => [row.booking_id, row.period as UnavailablePeriod]));
+  // One booking can lose several class periods at once: list all of them.
+  const removedPeriods = new Map<string, UnavailablePeriod[]>();
+  for (const row of closedRows) {
+    removedPeriods.set(row.booking_id, [...(removedPeriods.get(row.booking_id) ?? []), row.period as UnavailablePeriod]);
+  }
 
   const byUser = new Map<string, typeof lifted>();
   for (const booking of lifted) byUser.set(booking.user_id, [...(byUser.get(booking.user_id) ?? []), booking]);
@@ -104,7 +112,9 @@ export async function closeObsoleteScheduleConflicts(
       ],
       rows: list.map((booking) => ({
         label: formatSlot(booking.start_time, booking.end_time),
-        value: `${clip(booking.purpose, 60) || "（未填事由）"}；原衝突課程時段 ${formatPeriod(removedPeriods.get(booking.id)!)} 已取消`,
+        value: `${clip(booking.purpose, 60) || "（未填事由）"}；原衝突課程時段 ${(removedPeriods.get(booking.id) ?? [])
+          .map(formatPeriod)
+          .join("、")} 已取消`,
       })),
       action: { label: "查看我的預約", path: "/dashboard/my-bookings" },
     });

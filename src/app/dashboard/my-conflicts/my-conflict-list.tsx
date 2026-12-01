@@ -22,15 +22,11 @@ import {
   type MyScheduleConflict,
 } from "@/app/actions/my-schedule-conflicts";
 import { formatConflictDeadline } from "@/lib/schedule-conflict-deadline";
+// Built from plain numbers: same text on the server and in the browser (no hydration mismatch).
+import { formatTaipeiSlot as formatSlot } from "@/lib/taipei-time";
 
 const DAY_NAMES = ["日", "一", "二", "三", "四", "五", "六"];
 const COLLAPSED_COUNT = 12;
-
-function formatSlot(start: string, end: string) {
-  const fmt = (value: string, options: Intl.DateTimeFormatOptions) =>
-    new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, ...options });
-  return `${fmt(start, { month: "2-digit", day: "2-digit", weekday: "short" })} ${fmt(start, { hour: "2-digit", minute: "2-digit" })}–${fmt(end, { hour: "2-digit", minute: "2-digit" })}`;
-}
 
 type Pending =
   | { kind: "move"; conflict: MyScheduleConflict; roomId: string; roomName: string }

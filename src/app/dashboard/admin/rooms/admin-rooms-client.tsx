@@ -50,6 +50,12 @@ type AdminRoomsClientProps = {
 
 export function AdminRoomsClient({ initialRooms }: AdminRoomsClientProps) {
   const [rooms, setRooms] = useState(initialRooms);
+  // Pick up fresh server data after router.refresh() (e.g. a room was saved).
+  const [syncedRooms, setSyncedRooms] = useState(initialRooms);
+  if (syncedRooms !== initialRooms) {
+    setSyncedRooms(initialRooms);
+    setRooms(initialRooms);
+  }
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [targetRoom, setTargetRoom] = useState<{
     id: string;

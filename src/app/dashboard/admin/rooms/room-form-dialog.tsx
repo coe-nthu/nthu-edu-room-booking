@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { Room } from "@/utils/supabase/queries"
 import { Button } from "@/components/ui/button"
 import {
@@ -92,6 +93,7 @@ export function RoomFormDialog({
   onRoomImagesChange,
   children,
 }: RoomFormDialogProps) {
+  const router = useRouter()
   const [open, setOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   
@@ -410,12 +412,16 @@ export function RoomFormDialog({
     if (mode === "create") {
       await createRoom(data)
       // Note: For create mode, approvers need to be set after the room is created
-      // We'll handle this via a page reload for simplicity
       toast.success("已新增空間")
     } else if (room) {
-      const { closedConflicts } = await updateRoom(room.id, data)
+      const { closedConflicts, cleanupFailed } = await updateRoom(room.id, data)
       if (closedConflicts > 0) {
         toast.info(`課表已移除的時段：${closedConflicts} 筆未處理衝突已自動結案（借用維持原狀）`)
+      }
+      if (cleanupFailed) {
+        toast.warning("空間已儲存，但自動結案已移除課程的衝突失敗；系統每日排程會再檢查，或請到「課表衝突處理」確認", {
+          duration: 10000,
+        })
       }
       // Save approvers
       const validApprovers = approvers.filter(a => a.user_id)
@@ -438,10 +444,9 @@ export function RoomFormDialog({
         toast.success("已更新空間資訊")
       }
     }
-    if (typeof window !== "undefined") {
-      window.location.reload()
-    }
+    // Refresh the server data in place (a full reload would wipe the toasts above).
     setOpen(false)
+    router.refresh()
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

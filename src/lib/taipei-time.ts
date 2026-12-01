@@ -81,3 +81,19 @@ export function toTaipeiWallClock(value: Date | string | number): Date {
     shifted.getUTCSeconds(),
   );
 }
+
+const WEEKDAY_NAMES = ["日", "一", "二", "三", "四", "五", "六"];
+
+/**
+ * "MM/DD (週) HH:mm–HH:mm" in Taiwan time, built from plain numbers so the
+ * server (Node, UTC) and the browser render exactly the same text (no
+ * toLocaleString, whose output differs between runtimes → hydration errors).
+ */
+export function formatTaipeiSlot(start: string | Date, end: string | Date, options: { withYear?: boolean } = {}): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const from = getTaipeiParts(new Date(start));
+  const to = getTaipeiParts(new Date(end));
+  const time = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+  const date = `${options.withYear ? `${from.year}/` : ""}${pad(from.month)}/${pad(from.day)}`;
+  return `${date} (${WEEKDAY_NAMES[from.weekday]}) ${time(from.minutes)}–${time(to.minutes)}`;
+}

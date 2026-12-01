@@ -128,6 +128,7 @@ export async function updateRoom(id: string, data: Partial<Room>) {
 
   // 加退選後課表刪改：已不存在的上課時段，其未處理衝突自動結案並通知借用人
   let closedConflicts = 0;
+  let cleanupFailed = false;
   if (data.unavailable_periods !== undefined) {
     try {
       const {
@@ -142,14 +143,17 @@ export async function updateRoom(id: string, data: Partial<Room>) {
       closedConflicts = cleanup.closed;
       if (cleanup.closed > 0) revalidatePath("/dashboard/admin/schedule-conflicts");
     } catch (cleanupError) {
+      // The room is saved; the daily job re-checks open conflicts, but the
+      // admin should know the "conflict lifted" mails were not sent now.
       console.error("Failed to close obsolete schedule conflicts:", cleanupError);
+      cleanupFailed = true;
     }
   }
 
   revalidatePath("/dashboard/admin/rooms");
   revalidatePath("/dashboard/spaces");
   revalidatePath(`/dashboard/spaces/${id}`);
-  return { closedConflicts };
+  return { closedConflicts, cleanupFailed };
 }
 
 export async function toggleRoomStatus(id: string, isActive: boolean) {

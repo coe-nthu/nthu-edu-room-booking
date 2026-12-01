@@ -8,6 +8,8 @@ import {
   formatPeriod,
   formatSlot,
   getUserEmail,
+  LIFTED_STALE_NOTE,
+  liftStaleConflicts,
   type ConflictBooking,
 } from "@/lib/server/schedule-conflicts";
 import type { UnavailablePeriod } from "@/lib/booking-validation";
@@ -26,9 +28,15 @@ type Entry = {
   booking: ConflictBooking;
   roomName: string;
   periods: UnavailablePeriod[];
+  /** The conflict rows handled in this run (errors are written back to these only). */
+  rowIds: string[];
+  /** The booker got the conflict notice or a reminder before. */
+  notifiedBefore: boolean;
 };
 
 export type ReminderSummary = {
+  /** Open conflicts closed because the booking or class schedule changed. */
+  lifted: number;
   week: number;
   day: number;
   autoCancelled: number;
@@ -44,17 +52,24 @@ function one<T>(value: T | T[] | null): T | null {
  * Daily job (06:00 Taiwan): remind bookers one week and one day before, and
  * on the booking day cancel what is still unresolved (classes have priority).
  * Each step claims its rows first, so a duplicate run sends nothing twice.
+ * Every open conflict is checked against the current booking and class
+ * schedule first; one that no longer holds is closed, never reminded or
+ * cancelled.
  */
 export async function runScheduleConflictReminders(
   now: Date = new Date(),
   client: ServiceClient = createServiceClient(),
 ): Promise<ReminderSummary> {
-  const summary: ReminderSummary = { week: 0, day: 0, autoCancelled: 0, closedAlreadyCancelled: 0, mailFailed: 0 };
+  const summary: ReminderSummary = { lifted: 0, week: 0, day: 0, autoCancelled: 0, closedAlreadyCancelled: 0, mailFailed: 0 };
+
+  // Booking edited/moved, class removed, or out of semester → no longer a conflict.
+  // If this check fails the job stops here rather than act on stale records.
+  summary.lifted = (await liftStaleConflicts(client, { note: LIFTED_STALE_NOTE, resolvedBy: null, now })).lifted;
 
   const { data, error } = await client
     .from("schedule_conflicts")
     .select(
-      `id, booking_id, period, created_at, reminder_week_at, reminder_day_at,
+      `id, booking_id, period, created_at, notified_at, reminder_week_at, reminder_day_at,
        room:rooms!schedule_conflicts_room_id_fkey (name, room_code),
        booking:bookings (id, user_id, room_id, start_time, end_time, status, purpose, recurrence_group_id)`,
     )
@@ -69,10 +84,18 @@ export async function runScheduleConflictReminders(
     const room = one(row.room as never) as { name: string; room_code: string | null } | null;
     const group = byBooking.get(booking.id) ?? {
       rows: [],
-      entry: { booking, roomName: room ? (room.room_code ? `${room.name}（${room.room_code}）` : room.name) : "", periods: [] },
+      entry: {
+        booking,
+        roomName: room ? (room.room_code ? `${room.name}（${room.room_code}）` : room.name) : "",
+        periods: [],
+        rowIds: [],
+        notifiedBefore: false,
+      },
     };
     group.rows.push(row);
     group.entry.periods.push(row.period as UnavailablePeriod);
+    group.entry.rowIds.push(row.id);
+    if (row.notified_at || row.reminder_week_at || row.reminder_day_at) group.entry.notifiedBefore = true;
     byBooking.set(booking.id, group);
   }
 
@@ -155,10 +178,10 @@ export async function runScheduleConflictReminders(
 
   const send = async (userId: string, list: Entry[], kind: "week" | "day" | "cancelled") => {
     const email = await getUserEmail(client, userId);
-    const bookingIds = list.map((e) => e.booking.id);
+    const rowIds = list.flatMap((e) => e.rowIds);
     const fail = async (message: string) => {
       summary.mailFailed += list.length;
-      await client.from("schedule_conflicts").update({ notify_error: message.slice(0, 500) }).in("booking_id", bookingIds);
+      await client.from("schedule_conflicts").update({ notify_error: message.slice(0, 500) }).in("id", rowIds);
     };
     if (!email) return fail("找不到借用人 email");
 
@@ -168,7 +191,9 @@ export async function runScheduleConflictReminders(
             subject: `【空間借用已取消】上課課表衝突逾期未處理（${list.length} 筆）`,
             heading: "空間借用已依規定自動取消",
             paragraphs: [
-              "以下借用的時段，原空間已排定上課。系統先前已通知您於期限前改借或取消，因逾期未處理，已依「上課課表優先」規定自動取消。",
+              list.every((e) => e.notifiedBefore)
+                ? "以下借用的時段，原空間已排定上課。系統先前已通知您於期限前改借或取消，因逾期未處理，已依「上課課表優先」規定自動取消。"
+                : "以下借用的時段，原空間已排定上課，且至借用當日仍未改借或取消，已依「上課課表優先」規定自動取消。",
               "如仍需借用，請重新至系統借用其他空間。",
             ],
             withDeadline: false,

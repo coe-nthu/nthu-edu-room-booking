@@ -100,6 +100,27 @@ describe("admin room actions", () => {
     expect(revalidatePathMock).not.toHaveBeenCalledWith("/dashboard/book");
   });
 
+  it("reports a failed conflict cleanup without failing the save", async () => {
+    const { client } = createSupabaseQueryMock({
+      profiles: [{ data: { role: "admin" }, error: null }],
+      rooms: [{ data: null, error: null }],
+    });
+    client.auth.getUser.mockResolvedValue({
+      data: { user: { id: "admin-1" } },
+    });
+    createClientMock.mockResolvedValue(client);
+    const { client: serviceClient } = createSupabaseQueryMock({
+      schedule_conflicts: [{ data: null, error: { message: "db down" } }],
+    });
+    createServiceClientMock.mockReturnValue(serviceClient);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { updateRoom } = await import("@/app/actions/admin-rooms");
+
+    await expect(
+      updateRoom("room-1", { unavailable_periods: [{ day: 1, start: "09:00", end: "10:00" }] }),
+    ).resolves.toEqual({ closedConflicts: 0, cleanupFailed: true });
+  });
+
   it("keeps the selected primary image in sync with the gallery", async () => {
     const { client, calls } = createSupabaseQueryMock({
       profiles: [{ data: { role: "admin" }, error: null }],
