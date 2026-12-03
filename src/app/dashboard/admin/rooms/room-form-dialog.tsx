@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { Room } from "@/utils/supabase/queries"
 import { Button } from "@/components/ui/button"
 import {
@@ -38,6 +39,21 @@ import {
   uploadRoomImage,
 } from "@/app/actions/admin-rooms"
 import { RoomAvailabilityTable, UnavailablePeriod } from "./room-availability-table"
+import {
+  normalizeAccessMethods,
+  ROOM_ACCESS_METHOD_LABELS,
+  ROOM_ACCESS_METHODS,
+  ROOM_ACCESS_OTHER_MAX_LENGTH,
+  ROOM_ADMIN_NOTE_MAX_LENGTH,
+  ROOM_ALERT_MAX_LENGTH,
+  type RoomAccessMethod,
+} from "@/lib/rooms"
+import {
+  previewScheduleConflicts,
+  registerScheduleConflicts,
+} from "@/app/actions/schedule-conflicts"
+import type { ScheduleConflict } from "@/lib/server/schedule-conflicts"
+import { ScheduleConflictDialog, type ConflictChoice } from "./schedule-conflict-dialog"
 import { toast } from "sonner"
 import { ImagePlus, Loader2, Star, Upload, X, HelpCircle } from "lucide-react"
 import Image from "next/image"
@@ -77,6 +93,7 @@ export function RoomFormDialog({
   onRoomImagesChange,
   children,
 }: RoomFormDialogProps) {
+  const router = useRouter()
   const [open, setOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   
@@ -113,12 +130,20 @@ export function RoomFormDialog({
   const [allowNoon, setAllowNoon] = useState(room?.allow_noon || false)
   const [adminOnly, setAdminOnly] = useState(room?.admin_only || false)
   const [adminNote, setAdminNote] = useState(room?.admin_note || "")
+  const [alertMessage, setAlertMessage] = useState(room?.alert_message || "")
+  const [accessMethods, setAccessMethods] = useState<RoomAccessMethod[]>(
+    normalizeAccessMethods(room?.access_methods),
+  )
+  const [accessOther, setAccessOther] = useState(room?.access_other || "")
 
   // Approver State
   const [approvers, setApprovers] = useState<ApproverEntry[]>([])
   const [userOptions, setUserOptions] = useState<UserOption[]>([])
   const [isLoadingApprovers, setIsLoadingApprovers] = useState(false)
   
+  // 需求 7: conflicts between a newly saved class schedule and bookings
+  const [pendingConflicts, setPendingConflicts] = useState<ScheduleConflict[] | null>(null)
+
   // Unsaved changes confirmation
   const [initialState, setInitialState] = useState<string>("")
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
@@ -196,6 +221,9 @@ export function RoomFormDialog({
       setAllowNoon(room.allow_noon || false)
       setAdminOnly(room.admin_only || false)
       setAdminNote(room.admin_note || "")
+      setAlertMessage(room.alert_message || "")
+      setAccessMethods(normalizeAccessMethods(room.access_methods))
+      setAccessOther(room.access_other || "")
     } else if (open && mode === "create") {
       // Reset to defaults for create mode
       setName("")
@@ -212,6 +240,9 @@ export function RoomFormDialog({
       setAllowNoon(false)
       setAdminOnly(false)
       setAdminNote("")
+      setAlertMessage("")
+      setAccessMethods(["key"])
+      setAccessOther("")
     }
   }, [open, room, mode, roomTypeOptions])
 
@@ -233,6 +264,9 @@ export function RoomFormDialog({
         allowNoon,
         adminOnly,
         adminNote,
+        alertMessage,
+        accessMethods,
+        accessOther,
         approvers
       }))
     }
@@ -256,6 +290,9 @@ export function RoomFormDialog({
         allowNoon,
         adminOnly,
         adminNote,
+        alertMessage,
+        accessMethods,
+        accessOther,
         approvers
       })
       
@@ -347,44 +384,100 @@ export function RoomFormDialog({
     }
   }
 
+  const buildRoomData = () => {
+    const equipmentArray = equipment.split(",").map(s => s.trim()).filter(Boolean)
+
+    return {
+      name,
+      room_code: roomCode,
+      floor,
+      capacity: capacity ? parseInt(capacity) : null,
+      room_type: roomType,
+      equipment: equipmentArray,
+      unavailable_periods: unavailablePeriods,
+      image_url: primaryImageUrl || imageUrls[0] || null,
+      image_urls: imageUrls,
+      allow_noon: allowNoon,
+      admin_only: adminOnly,
+      admin_note: adminNote,
+      alert_message: alertMessage,
+      access_methods: accessMethods,
+      access_other: accessMethods.includes("other") ? accessOther : null,
+    }
+  }
+
+  const saveRoom = async (conflictChoice: ConflictChoice | null) => {
+    const data = buildRoomData()
+
+    if (mode === "create") {
+      await createRoom(data)
+      // Note: For create mode, approvers need to be set after the room is created
+      toast.success("已新增空間")
+    } else if (room) {
+      const { closedConflicts, cleanupFailed } = await updateRoom(room.id, data)
+      if (closedConflicts > 0) {
+        toast.info(`課表已移除的時段：${closedConflicts} 筆未處理衝突已自動結案（借用維持原狀）`)
+      }
+      if (cleanupFailed) {
+        toast.warning("空間已儲存，但自動結案已移除課程的衝突失敗；系統每日排程會再檢查，或請到「課表衝突處理」確認", {
+          duration: 10000,
+        })
+      }
+      // Save approvers
+      const validApprovers = approvers.filter(a => a.user_id)
+      await setRoomApprovers(room.id, validApprovers)
+
+      if (conflictChoice) {
+        const result = await registerScheduleConflicts(room.id, {
+          notify: conflictChoice === "notify",
+        })
+        if (!result.ok) {
+          toast.error(`空間已更新，但記錄課表衝突失敗：${result.error}`)
+        } else if (conflictChoice === "notify") {
+          toast.success(
+            `已更新空間，並通知 ${result.notified} 筆衝突借用${result.failed ? `（${result.failed} 筆寄送失敗）` : ""}`,
+          )
+        } else {
+          toast.success(`已更新空間，${result.recorded} 筆衝突已列入「課表衝突處理」`)
+        }
+      } else {
+        toast.success("已更新空間資訊")
+      }
+    }
+    // Refresh the server data in place (a full reload would wipe the toasts above).
+    setOpen(false)
+    router.refresh()
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
 
     try {
-      const equipmentArray = equipment.split(",").map(s => s.trim()).filter(Boolean)
-      
-      const data = {
-        name,
-        room_code: roomCode,
-        floor,
-        capacity: capacity ? parseInt(capacity) : null,
-        room_type: roomType,
-        equipment: equipmentArray,
-        unavailable_periods: unavailablePeriods,
-        image_url: primaryImageUrl || imageUrls[0] || null,
-        image_urls: imageUrls,
-        allow_noon: allowNoon,
-        admin_only: adminOnly,
-        admin_note: adminNote,
+      // 需求 7: before saving a class schedule, check existing bookings.
+      if (mode !== "create" && room && unavailablePeriods.length > 0) {
+        const preview = await previewScheduleConflicts(room.id, unavailablePeriods)
+        const fresh = preview.ok ? preview.conflicts.filter((c) => !c.alreadyRecorded) : []
+        if (fresh.length > 0) {
+          setPendingConflicts(fresh)
+          return
+        }
       }
 
-      if (mode === "create") {
-        await createRoom(data)
-        // Note: For create mode, approvers need to be set after the room is created
-        // We'll handle this via a page reload for simplicity
-        toast.success("已新增空間")
-      } else if (room) {
-        await updateRoom(room.id, data)
-        // Save approvers
-        const validApprovers = approvers.filter(a => a.user_id)
-        await setRoomApprovers(room.id, validApprovers)
-        toast.success("已更新空間資訊")
-      }
-      if (typeof window !== "undefined") {
-        window.location.reload()
-      }
-      setOpen(false)
+      await saveRoom(null)
+    } catch (error) {
+      console.error(error)
+      toast.error("儲存失敗")
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleConflictChoice = async (choice: ConflictChoice) => {
+    setIsLoading(true)
+    try {
+      await saveRoom(choice)
+      setPendingConflicts(null)
     } catch (error) {
       console.error(error)
       toast.error("儲存失敗")
@@ -636,18 +729,82 @@ export function RoomFormDialog({
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="adminNote">空間備註</Label>
                 <span className="text-xs text-muted-foreground">
-                  {adminNote.length}/200
+                  {adminNote.length}/{ROOM_ADMIN_NOTE_MAX_LENGTH}
                 </span>
               </div>
               <Textarea
                 id="adminNote"
                 value={adminNote}
-                onChange={(e) => setAdminNote(e.target.value.slice(0, 200))}
-                maxLength={200}
-                placeholder="輸入會顯示在空間借用頁側邊欄的提醒或補充說明"
+                onChange={(e) =>
+                  setAdminNote(e.target.value.slice(0, ROOM_ADMIN_NOTE_MAX_LENGTH))
+                }
+                maxLength={ROOM_ADMIN_NOTE_MAX_LENGTH}
+                placeholder="會顯示在空間借用頁最上方的提醒或補充說明"
                 className="min-h-[90px]"
               />
+              <p className="text-xs text-muted-foreground">
+                網址（http:// 或 https:// 開頭）會自動變成可點擊的連結。
+              </p>
             </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="alertMessage">強力提醒（選填）</Label>
+                <span className="text-xs text-muted-foreground">
+                  {alertMessage.length}/{ROOM_ALERT_MAX_LENGTH}
+                </span>
+              </div>
+              <Textarea
+                id="alertMessage"
+                value={alertMessage}
+                onChange={(e) =>
+                  setAlertMessage(e.target.value.slice(0, ROOM_ALERT_MAX_LENGTH))
+                }
+                maxLength={ROOM_ALERT_MAX_LENGTH}
+                placeholder="例如：本教室禁止飲食，違者停權一個月。"
+                className="min-h-[70px]"
+              />
+              <p className="text-xs text-muted-foreground">
+                有填寫時，使用者打開這間空間的借用頁會先跳出置中的警告視窗，周圍變暗，要等 2 秒後才能按「我已了解」關閉。不需要就留空。
+              </p>
+            </div>
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">進入方式（可複選）</legend>
+              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                {ROOM_ACCESS_METHODS.map((method) => (
+                  <label key={method} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      id={`access-${method}`}
+                      checked={accessMethods.includes(method)}
+                      onCheckedChange={(checked) =>
+                        setAccessMethods((prev) => {
+                          const next = checked
+                            ? [...prev, method]
+                            : prev.filter((m) => m !== method)
+                          // 至少保留一種；全部取消時回到預設「鑰匙」
+                          return normalizeAccessMethods(next)
+                        })
+                      }
+                    />
+                    {ROOM_ACCESS_METHOD_LABELS[method]}
+                  </label>
+                ))}
+              </div>
+              {accessMethods.includes("other") && (
+                <Input
+                  id="accessOther"
+                  aria-label="其他進入方式說明"
+                  value={accessOther}
+                  onChange={(e) =>
+                    setAccessOther(e.target.value.slice(0, ROOM_ACCESS_OTHER_MAX_LENGTH))
+                  }
+                  maxLength={ROOM_ACCESS_OTHER_MAX_LENGTH}
+                  placeholder="說明其他進入方式，例如：向警衛室登記取卡"
+                />
+              )}
+              <p className="text-xs text-muted-foreground">預設為鑰匙；會顯示在空間借用頁。</p>
+            </fieldset>
 
             <div className="flex items-center space-x-2">
                <Switch id="allow-noon" checked={allowNoon} onCheckedChange={setAllowNoon} />
@@ -688,6 +845,14 @@ export function RoomFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+
+    <ScheduleConflictDialog
+      open={pendingConflicts !== null}
+      conflicts={pendingConflicts ?? []}
+      isSaving={isLoading}
+      onChoose={handleConflictChoice}
+      onCancel={() => setPendingConflicts(null)}
+    />
 
     <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
       <AlertDialogContent>

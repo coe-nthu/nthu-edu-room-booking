@@ -5,11 +5,18 @@ import { createServiceClient } from "@/utils/supabase/service";
 import { revalidatePath } from "next/cache";
 import { Room } from "@/utils/supabase/queries";
 import {
+  normalizeAccessMethods,
+  ROOM_ACCESS_OTHER_MAX_LENGTH,
+  ROOM_ADMIN_NOTE_MAX_LENGTH,
+  ROOM_ALERT_MAX_LENGTH,
+} from "@/lib/rooms";
+import {
   getPrimaryRoomImage,
   getRoomImageStoragePath,
   normalizeRoomImageList,
   ROOM_IMAGES_BUCKET,
 } from "@/lib/room-images";
+import { closeObsoleteScheduleConflicts } from "@/lib/server/schedule-conflict-cleanup";
 
 // Check if user is admin
 async function requireAdmin() {
@@ -34,11 +41,28 @@ async function requireAdmin() {
 
 function normalizeRoomAdminNote(value: string | null | undefined) {
   const note = value?.trim() || null;
-  if (note && note.length > 200) {
-    throw new Error("空間備註最多 200 字");
+  if (note && note.length > ROOM_ADMIN_NOTE_MAX_LENGTH) {
+    throw new Error(`空間備註最多 ${ROOM_ADMIN_NOTE_MAX_LENGTH} 字`);
   }
 
   return note;
+}
+
+function normalizeRoomAlert(value: string | null | undefined) {
+  const alert = value?.trim() || null;
+  if (alert && alert.length > ROOM_ALERT_MAX_LENGTH) {
+    throw new Error(`強力提醒最多 ${ROOM_ALERT_MAX_LENGTH} 字`);
+  }
+  return alert;
+}
+
+function normalizeRoomAccess(data: Partial<Room>) {
+  const accessMethods = normalizeAccessMethods(data.access_methods);
+  const other = accessMethods.includes("other") ? data.access_other?.trim() || null : null;
+  if (other && other.length > ROOM_ACCESS_OTHER_MAX_LENGTH) {
+    throw new Error(`「其他」進入方式說明最多 ${ROOM_ACCESS_OTHER_MAX_LENGTH} 字`);
+  }
+  return { access_methods: accessMethods, access_other: other };
 }
 
 export async function createRoom(data: Partial<Room>) {
@@ -46,6 +70,8 @@ export async function createRoom(data: Partial<Room>) {
   const imageUrls = normalizeRoomImageList(data.image_urls, data.image_url);
   const primaryImageUrl = getPrimaryRoomImage(data.image_url, imageUrls);
   const adminNote = normalizeRoomAdminNote(data.admin_note);
+  const alertMessage = normalizeRoomAlert(data.alert_message);
+  const access = normalizeRoomAccess(data);
 
   const { error } = await supabase.from("rooms").insert({
     name: data.name,
@@ -61,6 +87,8 @@ export async function createRoom(data: Partial<Room>) {
     allow_noon: data.allow_noon ?? false,
     admin_only: data.admin_only ?? false,
     admin_note: adminNote,
+    alert_message: alertMessage,
+    ...access,
   });
 
   if (error) throw new Error(error.message);
@@ -73,6 +101,8 @@ export async function updateRoom(id: string, data: Partial<Room>) {
   const imageUrls = normalizeRoomImageList(data.image_urls, data.image_url);
   const primaryImageUrl = getPrimaryRoomImage(data.image_url, imageUrls);
   const adminNote = normalizeRoomAdminNote(data.admin_note);
+  const alertMessage = normalizeRoomAlert(data.alert_message);
+  const access = normalizeRoomAccess(data);
 
   const { error } = await supabase
     .from("rooms")
@@ -89,13 +119,41 @@ export async function updateRoom(id: string, data: Partial<Room>) {
       allow_noon: data.allow_noon,
       admin_only: data.admin_only,
       admin_note: adminNote,
+      alert_message: alertMessage,
+      ...access,
     })
     .eq("id", id);
 
   if (error) throw new Error(error.message);
+
+  // 加退選後課表刪改：已不存在的上課時段，其未處理衝突自動結案並通知借用人
+  let closedConflicts = 0;
+  let cleanupFailed = false;
+  if (data.unavailable_periods !== undefined) {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const cleanup = await closeObsoleteScheduleConflicts(
+        createServiceClient(),
+        id,
+        data.unavailable_periods,
+        user?.id ?? null,
+      );
+      closedConflicts = cleanup.closed;
+      if (cleanup.closed > 0) revalidatePath("/dashboard/admin/schedule-conflicts");
+    } catch (cleanupError) {
+      // The room is saved; the daily job re-checks open conflicts, but the
+      // admin should know the "conflict lifted" mails were not sent now.
+      console.error("Failed to close obsolete schedule conflicts:", cleanupError);
+      cleanupFailed = true;
+    }
+  }
+
   revalidatePath("/dashboard/admin/rooms");
   revalidatePath("/dashboard/spaces");
   revalidatePath(`/dashboard/spaces/${id}`);
+  return { closedConflicts, cleanupFailed };
 }
 
 export async function toggleRoomStatus(id: string, isActive: boolean) {

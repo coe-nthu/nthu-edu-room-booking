@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { Room } from "@/utils/supabase/queries";
-import { SemesterSetting } from "@/utils/semester";
+import { SemesterSetting, isDateInUpcomingSemester } from "@/utils/semester";
+import { PreRegistrationNotice } from "@/components/booking/pre-registration-notice";
 import { BookingWidget } from "./booking-widget";
 import { RoomTimetable } from "@/components/booking/room-timetable";
 import { RoomImageGallery } from "./room-detail-image";
@@ -10,7 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
-import { Users, Layers, ArrowLeft, StickyNote } from "lucide-react";
+import { Linkify } from "@/components/linkify";
+import { Users, Layers, ArrowLeft, StickyNote, KeyRound } from "lucide-react";
+import { StrongAlertDialog } from "@/components/strong-alert-dialog";
+import { formatAccessMethods } from "@/lib/rooms";
 
 type SpaceBookingClientProps = {
   room: Room;
@@ -27,17 +31,52 @@ export function SpaceBookingClient({
     start: Date;
     end: Date;
   } | null>(null);
+  // 強力提醒：有設定才彈出，每次打開借用頁都要看一次
+  const alertMessage = room.alert_message?.trim() || "";
+  const [alertOpen, setAlertOpen] = useState(alertMessage.length > 0);
+  // 選到尚未開始學期的日期 → 預登記提醒（Meeting 空間沒有課表，不需要）
+  const isPreRegistration =
+    !!selectedSlot &&
+    room.room_type !== "Meeting" &&
+    isDateInUpcomingSemester(selectedSlot.start, semesters);
 
   return (
     <div className="space-y-6">
+      {alertMessage && (
+        <StrongAlertDialog
+          open={alertOpen}
+          title={`${room.name} 使用提醒`}
+          onConfirm={() => setAlertOpen(false)}
+        >
+          <Linkify text={alertMessage} className="text-lg font-semibold" />
+        </StrongAlertDialog>
+      )}
+      <Button variant="ghost" asChild className="pl-0">
+        <Link href="/dashboard/spaces">
+          <ArrowLeft className="mr-2 h-4 w-4" /> 返回空間一覽
+        </Link>
+      </Button>
+
+      {/* 空間備註：整頁最上方、橫跨兩欄，手機與桌機都第一眼看到 */}
+      {room.admin_note?.trim() && (
+        <section
+          aria-labelledby="room-admin-note"
+          data-testid="room-admin-note"
+          className="rounded-lg border-[3px] border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
+        >
+          <h3
+            id="room-admin-note"
+            className="mb-2 flex items-center gap-2 font-semibold"
+          >
+            <StickyNote className="h-4 w-4" />
+            空間備註
+          </h3>
+          <Linkify text={room.admin_note} />
+        </section>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-[380px_1fr] items-start">
         <div className="space-y-6">
-          <Button variant="ghost" asChild className="pl-0">
-            <Link href="/dashboard/spaces">
-              <ArrowLeft className="mr-2 h-4 w-4" /> 返回空間一覽
-            </Link>
-          </Button>
-
           <div className="flex justify-between items-start mb-4">
             <div>
               <h1 className="text-3xl font-bold mb-2">{room.name}</h1>
@@ -56,6 +95,12 @@ export function SpaceBookingClient({
               <div className="flex items-center gap-2 text-muted-foreground">
                 <Layers className="h-4 w-4" />
                 <span className="text-sm">位於 {room.floor}</span>
+              </div>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <KeyRound className="h-4 w-4" />
+                <span className="text-sm" data-testid="room-access">
+                  進入方式：{formatAccessMethods(room)}
+                </span>
               </div>
               <div className="pt-2">
                 <span className="text-sm text-red-500 font-medium whitespace-nowrap">
@@ -76,21 +121,8 @@ export function SpaceBookingClient({
               selectedSlot={selectedSlot}
               onChange={setSelectedSlot}
             />
+            {isPreRegistration && <PreRegistrationNotice className="mt-4" />}
           </div>
-
-          <Separator className="my-4" />
-
-          {room.admin_note?.trim() && (
-            <div className="space-y-2">
-              <h3 className="flex items-center gap-2 font-semibold">
-                <StickyNote className="h-4 w-4 text-muted-foreground" />
-                空間備註
-              </h3>
-              <div className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
-                <p className="whitespace-pre-wrap">{room.admin_note}</p>
-              </div>
-            </div>
-          )}
 
           <Separator className="my-4" />
 

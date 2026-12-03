@@ -12,13 +12,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner"
 import { Loader2 } from "lucide-react"
 import { getDepartmentOptions, type DepartmentOption } from "@/app/actions/departments"
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements"
+import { USER_TYPE_LABELS } from "@/lib/user-types"
 
-const USER_TYPE_LABELS: Record<string, string> = {
-  teacher: "教師",
-  staff: "職員",
-  assistant: "助教",
-  student: "學生",
-}
 
 type Profile = {
   full_name: string | null
@@ -102,18 +98,17 @@ export default function ProfilePage() {
 
     setIsSaving(true)
 
+    // The profile row is created by the signup trigger; users may only
+    // update their own non-privileged fields.
     const { error } = await supabase
       .from("profiles")
-      .upsert(
-        {
-          id: user.id,
-          full_name: profile.full_name || null,
-          phone: profile.phone || null,
-          department_id: profile.department_id ?? null,
-          user_type: profile.user_type || null,
-        },
-        { onConflict: "id" }
-      )
+      .update({
+        full_name: profile.full_name || null,
+        phone: profile.phone || null,
+        department_id: profile.department_id ?? null,
+        user_type: profile.user_type || null,
+      })
+      .eq("id", user.id)
 
     setIsSaving(false)
 
@@ -211,7 +206,10 @@ export default function ProfilePage() {
                   <SelectItem value="teacher">{USER_TYPE_LABELS.teacher}</SelectItem>
                   <SelectItem value="staff">{USER_TYPE_LABELS.staff}</SelectItem>
                   <SelectItem value="assistant">{USER_TYPE_LABELS.assistant}</SelectItem>
-                  <SelectItem value="student">{USER_TYPE_LABELS.student}</SelectItem>
+                  {/* 學生身分已停止開放註冊；既有學生帳號保留原身分顯示 */}
+                  {profile.user_type === "student" && (
+                    <SelectItem value="student">{USER_TYPE_LABELS.student}</SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>
@@ -220,7 +218,7 @@ export default function ProfilePage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => router.push("/dashboard")}
+                onClick={() => router.push(ANNOUNCEMENT_PATH)}
                 disabled={isSaving}
               >
                 返回儀表板

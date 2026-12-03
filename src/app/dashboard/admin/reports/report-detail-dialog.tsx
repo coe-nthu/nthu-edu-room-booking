@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { format } from "date-fns"
+import { toTaipeiWallClock } from "@/lib/taipei-time"
 import { zhTW } from "date-fns/locale"
 import { MaintenanceRequest, updateMaintenanceStatus } from "@/app/actions/maintenance"
 import {
@@ -27,6 +28,7 @@ import {
 import { toast } from "sonner"
 import { Loader2, Download, ExternalLink, User, Phone, Mail, MapPin, Calendar, FileText, Eye, EyeOff } from "lucide-react"
 import Image from "next/image"
+import { NotificationHistory } from "./notification-history"
 
 type ReportDetailDialogProps = {
   request: MaintenanceRequest
@@ -65,6 +67,7 @@ export function ReportDetailDialog({
   const [newStatus, setNewStatus] = useState<string>(request.status)
   const [adminNotes, setAdminNotes] = useState<string>(request.admin_notes || "")
   const [isHidden, setIsHidden] = useState<boolean>(request.is_hidden || false)
+  const [historyRefresh, setHistoryRefresh] = useState(0)
 
   const handleUpdateStatus = async () => {
     if (newStatus === request.status && adminNotes === (request.admin_notes || "") && isHidden === request.is_hidden) {
@@ -80,7 +83,12 @@ export function ReportDetailDialog({
         adminNotes,
         isHidden
       )
-      toast.success("狀態已更新")
+      toast.success(
+        newStatus !== request.status && request.email
+          ? "狀態已更新，並已通知報修人"
+          : "狀態已更新"
+      )
+      setHistoryRefresh((n) => n + 1)
       onStatusUpdated()
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "更新失敗"
@@ -89,6 +97,11 @@ export function ReportDetailDialog({
       setIsUpdating(false)
     }
   }
+
+  // Only http(s) links are rendered (older rows could hold anything).
+  const safeAttachments = (request.attachments ?? []).filter((url) =>
+    /^https?:\/\//i.test(url),
+  )
 
   const isImageUrl = (url: string) => {
     return /\.(jpg|jpeg|png|gif|webp)$/i.test(url)
@@ -110,7 +123,7 @@ export function ReportDetailDialog({
             )}
           </DialogTitle>
           <DialogDescription>
-            提交於 {format(new Date(request.created_at), "yyyy/MM/dd HH:mm", { locale: zhTW })}
+            提交於 {format(toTaipeiWallClock(request.created_at), "yyyy/MM/dd HH:mm", { locale: zhTW })}
           </DialogDescription>
         </DialogHeader>
 
@@ -153,7 +166,7 @@ export function ReportDetailDialog({
                   <div className="flex items-center gap-2">
                     <Calendar className="h-4 w-4 text-muted-foreground" />
                     <span>
-                      發生於 {format(new Date(request.occurrence_time), "yyyy/MM/dd", { locale: zhTW })}
+                      發生於 {format(toTaipeiWallClock(request.occurrence_time), "yyyy/MM/dd", { locale: zhTW })}
                     </span>
                   </div>
                 )}
@@ -170,13 +183,13 @@ export function ReportDetailDialog({
           </div>
 
           {/* Attachments */}
-          {request.attachments && request.attachments.length > 0 && (
+          {safeAttachments.length > 0 && (
             <div className="space-y-2">
               <h4 className="font-medium text-sm text-muted-foreground">
-                附件 ({request.attachments.length})
+                附件 ({safeAttachments.length})
               </h4>
               <div className="grid gap-4 grid-cols-2 md:grid-cols-3">
-                {request.attachments.map((url, index) => (
+                {safeAttachments.map((url, index) => (
                   <div key={index} className="relative group rounded-lg border overflow-hidden">
                     {isImageUrl(url) ? (
                       <div className="aspect-square relative">
@@ -255,7 +268,16 @@ export function ReportDetailDialog({
                 onChange={(e) => setAdminNotes(e.target.value)}
                 className="min-h-[100px]"
               />
+              <p className="text-xs text-muted-foreground">
+                變更狀態時，系統會自動 email 通知報修人，並附上此備註（未填寫時信中顯示「無」）。
+              </p>
             </div>
+
+            <NotificationHistory
+              requestId={request.id}
+              refreshKey={historyRefresh}
+              hasEmail={Boolean(request.email)}
+            />
           </div>
         </div>
 

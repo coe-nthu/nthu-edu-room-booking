@@ -40,7 +40,12 @@ import {
   type RecurrenceFrequency,
 } from "@/lib/booking-recurrence";
 
-import { isDateWithin4Months, isDateInLockedPeriod } from "@/utils/semester";
+import {
+  isDateWithin4Months,
+  isDateInLockedPeriod,
+  isDateInUpcomingSemester,
+} from "@/utils/semester";
+import { PreRegistrationNotice } from "@/components/booking/pre-registration-notice";
 import { useUser } from "@/hooks/use-user";
 
 type BookingWidgetProps = {
@@ -138,6 +143,11 @@ export function BookingWidget({
   const recurringSlots = selectedSlot
     ? buildRecurringSlots(selectedSlot, recurrenceFrequency, repeatUntil)
     : [];
+  // Any date (incl. repeats reaching into the next semester) before that
+  // semester's schedule is final is a pre-registration. Meeting rooms have no class schedule.
+  const hasPreRegistration =
+    room.room_type !== "Meeting" &&
+    recurringSlots.some((slot) => isDateInUpcomingSemester(slot.start, semesters));
   const selectedStartDay = selectedSlot
     ? new Date(
         selectedSlot.start.getFullYear(),
@@ -626,6 +636,10 @@ export function BookingWidget({
                 )}
               </div>
             </div>
+
+            {hasPreRegistration && (
+              <PreRegistrationNotice testId="pre-registration-notice-dialog" />
+            )}
 
             {hasRestoredPendingBooking && (
               <div className="flex gap-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-100">

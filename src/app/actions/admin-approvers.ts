@@ -1,39 +1,33 @@
 "use server";
 
-import { createClient } from "@/utils/supabase/server";
 import { createServiceClient } from "@/utils/supabase/service";
 import { revalidatePath } from "next/cache";
 import {
   sortRecurringSlots,
   type RecurringBookingSlot,
 } from "@/lib/booking-series";
+import {
+  requireAdmin as requireAdminContext,
+  requireApprovedUser,
+  requireUser,
+} from "@/lib/server/auth";
+import {
+  WorkflowError,
+  approveBookingRequest,
+  ensureNoApprovedConflicts,
+  getRelatedBookings,
+  rejectBookingRequest,
+} from "@/lib/server/booking-workflow";
 
 // Ensure current user is admin
 async function requireAdmin() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) throw new Error("Unauthorized");
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-
-  if (profile?.role !== "admin") throw new Error("Forbidden");
+  const { supabase, user } = await requireAdminContext();
   return { supabase, user };
 }
 
-// Get current user (for approver actions)
+// Current user for approver actions: must still be an approved account.
 async function requireAuth() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
+  const { supabase, user } = await requireApprovedUser();
   return { supabase, user };
 }
 
@@ -62,59 +56,6 @@ export type ApprovalStep = {
     full_name: string | null;
   };
 };
-
-async function getRelatedBookings(
-  bookingId: string,
-  client: ReturnType<typeof createServiceClient>,
-) {
-  const { data: booking } = await client
-    .from("bookings")
-    .select("id, room_id, start_time, end_time, recurrence_group_id")
-    .eq("id", bookingId)
-    .single();
-
-  if (!booking) throw new Error("找不到此預約");
-
-  if (!booking.recurrence_group_id) return [booking];
-
-  const { data: relatedBookings } = await client
-    .from("bookings")
-    .select("id, room_id, start_time, end_time, recurrence_group_id")
-    .eq("recurrence_group_id", booking.recurrence_group_id);
-
-  return relatedBookings || [booking];
-}
-
-async function ensureNoApprovedConflicts(
-  bookings: {
-    room_id: string;
-    start_time: string;
-    end_time: string;
-    recurrence_group_id: string | null;
-  }[],
-  client: ReturnType<typeof createServiceClient>,
-) {
-  const recurrenceGroupId = bookings[0]?.recurrence_group_id;
-
-  for (const booking of bookings) {
-    const { data: overlaps } = await client
-      .from("bookings")
-      .select("id, recurrence_group_id")
-      .eq("room_id", booking.room_id)
-      .eq("status", "approved")
-      .filter("start_time", "lt", booking.end_time)
-      .filter("end_time", "gt", booking.start_time);
-
-    const conflictingBookings = (overlaps || []).filter(
-      (overlap) =>
-        !recurrenceGroupId || overlap.recurrence_group_id !== recurrenceGroupId,
-    );
-
-    if (conflictingBookings.length > 0) {
-      throw new Error("該時段已有核准的預約，無法核准此申請");
-    }
-  }
-}
 
 // ===== Room Approvers CRUD =====
 
@@ -177,53 +118,18 @@ export async function setRoomApprovers(
 
 // ===== Approval Steps for Bookings =====
 
-// Create approval steps for a booking (called when a booking is created)
-export async function createApprovalStepsForBooking(
-  bookingId: string,
-  roomId: string,
-) {
-  const supabaseAdmin = createServiceClient();
+// Approval steps are created server-side by the booking API
+// (see src/lib/server/booking-workflow.ts); they are intentionally not
+// exposed as a server action.
 
-  // Get the room's approvers
-  const { data: approvers, error: fetchError } = await supabaseAdmin
-    .from("room_approvers")
-    .select("user_id, step_order, label")
-    .eq("room_id", roomId)
-    .order("step_order");
-
-  if (fetchError) {
-    console.error("Error fetching room approvers:", fetchError);
-    return;
-  }
-
-  // If no approvers, no steps needed
-  if (!approvers || approvers.length === 0) return;
-
-  // Create one step per approver
-  const steps = approvers.map((a) => ({
-    booking_id: bookingId,
-    step_order: a.step_order,
-    approver_id: a.user_id,
-    label: a.label,
-    status: "pending",
-  }));
-
-  const { error: insertError } = await supabaseAdmin
-    .from("booking_approval_steps")
-    .insert(steps);
-
-  if (insertError) {
-    console.error("Error creating approval steps:", insertError);
-  }
-}
-
-// Get approval steps for a booking
+// Get approval steps for a booking (applicant, any approver of it, or admin)
 export async function getApprovalSteps(
   bookingId: string,
 ): Promise<ApprovalStep[]> {
-  const { supabase } = await requireAuth();
+  const { user, isAdmin } = await requireUser();
+  const supabaseAdmin = createServiceClient();
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from("booking_approval_steps")
     .select(
       `
@@ -238,7 +144,25 @@ export async function getApprovalSteps(
     console.error("Error fetching approval steps:", error);
     return [];
   }
+
+  if (!isAdmin) {
+    const isApprover = (data ?? []).some((step) => step.approver_id === user.id);
+    if (!isApprover) {
+      const { data: booking } = await supabaseAdmin
+        .from("bookings")
+        .select("user_id")
+        .eq("id", bookingId)
+        .maybeSingle();
+      if (booking?.user_id !== user.id) return [];
+    }
+  }
+
   return data as unknown as ApprovalStep[];
+}
+
+function toActionError(error: unknown): never {
+  if (error instanceof WorkflowError) throw new Error(error.message);
+  throw error;
 }
 
 // Approver approves their step
@@ -247,74 +171,90 @@ export async function approveStep(
   stepId: string,
   comment: string,
 ) {
-  const { supabase, user } = await requireAuth();
+  const { user } = await requireAuth();
   const approvalComment = comment.trim();
 
   if (!approvalComment) {
     throw new Error("請填寫備注意見；若無意見請填「無」");
   }
 
-  // Verify this step belongs to the current user
-  const { data: step, error: stepError } = await supabase
+  const supabaseAdmin = createServiceClient();
+
+  const { data: step } = await supabaseAdmin
     .from("booking_approval_steps")
     .select("id, booking_id, step_order, approver_id, status")
     .eq("id", stepId)
     .eq("booking_id", bookingId)
-    .single();
+    .maybeSingle();
 
-  if (stepError || !step) throw new Error("找不到此審核步驟");
+  if (!step) throw new Error("找不到此審核步驟");
   if (step.approver_id !== user.id) throw new Error("您無權審核此步驟");
   if (step.status !== "pending") throw new Error("此步驟已處理");
 
-  // Check that all previous steps are approved
-  const { data: prevSteps } = await supabase
-    .from("booking_approval_steps")
-    .select("step_order, status")
-    .eq("booking_id", bookingId)
-    .lt("step_order", step.step_order);
+  // The request itself must still be waiting for a decision.
+  const { data: booking } = await supabaseAdmin
+    .from("bookings")
+    .select("status")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (booking?.status !== "pending") {
+    throw new Error("此預約已不是待審核狀態，無法核准");
+  }
 
-  const allPrevApproved =
-    !prevSteps ||
-    prevSteps.every((s) => s.status === "approved" || s.status === "skipped");
+  // Check that all previous steps are approved (read every step, not just
+  // the ones visible to this approver).
+  const { data: steps } = await supabaseAdmin
+    .from("booking_approval_steps")
+    .select("id, step_order, status")
+    .eq("booking_id", bookingId);
+
+  const prevSteps = (steps ?? []).filter((s) => s.step_order < step.step_order);
+  const allPrevApproved = prevSteps.every(
+    (s) => s.status === "approved" || s.status === "skipped",
+  );
   if (!allPrevApproved) throw new Error("前一位審核人尚未完成審核");
 
-  // Update this step to approved
-  const supabaseAdmin = createServiceClient();
-  const { error: updateError } = await supabaseAdmin
+  const isLastStep = (steps ?? [])
+    .filter((s) => s.id !== stepId)
+    .every((s) => s.status === "approved" || s.status === "skipped");
+
+  try {
+    if (isLastStep) {
+      // Check conflicts BEFORE recording the decision.
+      const related = await getRelatedBookings(supabaseAdmin, bookingId);
+      await ensureNoApprovedConflicts(
+        supabaseAdmin,
+        related.filter((b) => b.status === "pending"),
+      );
+    }
+  } catch (error) {
+    toActionError(error);
+  }
+
+  const { data: updated, error: updateError } = await supabaseAdmin
     .from("booking_approval_steps")
     .update({
       status: "approved",
       decided_at: new Date().toISOString(),
       comment: approvalComment,
     })
-    .eq("id", stepId);
+    .eq("id", stepId)
+    .eq("status", "pending")
+    .select("id");
 
   if (updateError) throw new Error(updateError.message);
+  if (!updated || updated.length === 0) throw new Error("此步驟已處理");
 
-  // Check if this was the last step
-  const { data: allSteps } = await supabaseAdmin
-    .from("booking_approval_steps")
-    .select("status")
-    .eq("booking_id", bookingId);
-
-  const allApproved = allSteps?.every(
-    (s) => s.status === "approved" || s.status === "skipped",
-  );
-
-  if (allApproved) {
-    // All steps approved → check for conflicts and approve the whole logical request.
-    const relatedBookings = await getRelatedBookings(bookingId, supabaseAdmin);
-    await ensureNoApprovedConflicts(relatedBookings, supabaseAdmin);
-
-    const recurrenceGroupId = relatedBookings[0]?.recurrence_group_id;
-    const updateQuery = supabaseAdmin
-      .from("bookings")
-      .update({ status: "approved" });
-
-    if (recurrenceGroupId) {
-      await updateQuery.eq("recurrence_group_id", recurrenceGroupId);
-    } else {
-      await updateQuery.eq("id", bookingId);
+  if (isLastStep) {
+    try {
+      await approveBookingRequest(supabaseAdmin, bookingId, "審核完成");
+    } catch (error) {
+      // Roll the step back so the approver can retry after the conflict is resolved.
+      await supabaseAdmin
+        .from("booking_approval_steps")
+        .update({ status: "pending", decided_at: null, comment: null })
+        .eq("id", stepId);
+      toActionError(error);
     }
   }
 
@@ -328,46 +268,69 @@ export async function rejectStep(
   stepId: string,
   reason?: string,
 ) {
-  const { supabase, user } = await requireAuth();
+  const { user } = await requireAuth();
+  const supabaseAdmin = createServiceClient();
 
-  // Verify this step belongs to the current user
-  const { data: step, error: stepError } = await supabase
+  const { data: step } = await supabaseAdmin
     .from("booking_approval_steps")
     .select("id, booking_id, step_order, approver_id, status")
     .eq("id", stepId)
     .eq("booking_id", bookingId)
-    .single();
+    .maybeSingle();
 
-  if (stepError || !step) throw new Error("找不到此審核步驟");
+  if (!step) throw new Error("找不到此審核步驟");
   if (step.approver_id !== user.id) throw new Error("您無權審核此步驟");
   if (step.status !== "pending") throw new Error("此步驟已處理");
 
-  const supabaseAdmin = createServiceClient();
+  // Same preconditions as approving: the request must still be pending and
+  // it must be this approver's turn.
+  const { data: booking } = await supabaseAdmin
+    .from("bookings")
+    .select("status")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (booking?.status !== "pending") {
+    throw new Error("此預約已不是待審核狀態，無法駁回");
+  }
 
-  // Update step to rejected
-  const { error: updateError } = await supabaseAdmin
+  const { data: steps } = await supabaseAdmin
+    .from("booking_approval_steps")
+    .select("step_order, status")
+    .eq("booking_id", bookingId)
+    .lt("step_order", step.step_order);
+  if (!(steps ?? []).every((s) => s.status === "approved" || s.status === "skipped")) {
+    throw new Error("前一位審核人尚未完成審核");
+  }
+
+  const { data: updated, error: updateError } = await supabaseAdmin
     .from("booking_approval_steps")
     .update({
       status: "rejected",
       decided_at: new Date().toISOString(),
       comment: reason || null,
     })
-    .eq("id", stepId);
+    .eq("id", stepId)
+    .eq("status", "pending")
+    .select("id");
 
   if (updateError) throw new Error(updateError.message);
+  if (!updated || updated.length === 0) throw new Error("此步驟已處理");
 
-  // Reject the entire logical request
-  const relatedBookings = await getRelatedBookings(bookingId, supabaseAdmin);
-  const recurrenceGroupId = relatedBookings[0]?.recurrence_group_id;
-  const updateQuery = supabaseAdmin.from("bookings").update({
-    status: "rejected",
-    rejection_reason: reason || null,
-  });
-
-  if (recurrenceGroupId) {
-    await updateQuery.eq("recurrence_group_id", recurrenceGroupId);
-  } else {
-    await updateQuery.eq("id", bookingId);
+  // Reject the entire logical request (only members still pending)
+  try {
+    await rejectBookingRequest(
+      supabaseAdmin,
+      bookingId,
+      reason || null,
+      "前一階段審核人已駁回",
+    );
+  } catch (error) {
+    // Undo the step so it doesn't stay "rejected" for a request that wasn't.
+    await supabaseAdmin
+      .from("booking_approval_steps")
+      .update({ status: "pending", decided_at: null, comment: null })
+      .eq("id", stepId);
+    toActionError(error);
   }
 
   revalidatePath("/dashboard/admin/approvals");
@@ -377,35 +340,12 @@ export async function rejectStep(
 // Admin force-approve: skip all pending steps and directly approve
 export async function adminForceApprove(bookingId: string) {
   await requireAdmin();
-  const supabaseAdmin = createServiceClient();
 
-  // Skip all pending approval steps
-  const { error: skipError } = await supabaseAdmin
-    .from("booking_approval_steps")
-    .update({
-      status: "skipped",
-      decided_at: new Date().toISOString(),
-      comment: "管理員直接核准",
-    })
-    .eq("booking_id", bookingId)
-    .eq("status", "pending");
-
-  if (skipError) throw new Error(skipError.message);
-
-  // Check for time conflicts across the whole logical request
-  const relatedBookings = await getRelatedBookings(bookingId, supabaseAdmin);
-  await ensureNoApprovedConflicts(relatedBookings, supabaseAdmin);
-
-  // Approve the booking group
-  const updateQuery = supabaseAdmin
-    .from("bookings")
-    .update({ status: "approved" });
-  const recurrenceGroupId = relatedBookings[0]?.recurrence_group_id;
-  const { error } = recurrenceGroupId
-    ? await updateQuery.eq("recurrence_group_id", recurrenceGroupId)
-    : await updateQuery.eq("id", bookingId);
-
-  if (error) throw new Error(error.message);
+  try {
+    await approveBookingRequest(createServiceClient(), bookingId);
+  } catch (error) {
+    toActionError(error);
+  }
 
   revalidatePath("/dashboard/admin/approvals");
   revalidatePath("/dashboard/admin/approver-review");

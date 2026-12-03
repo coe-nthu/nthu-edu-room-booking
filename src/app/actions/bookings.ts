@@ -1,10 +1,16 @@
 "use server"
 
-import { createClient } from '@/utils/supabase/server'
+import { createServiceClient } from '@/utils/supabase/service'
+import { getAuthContext } from '@/lib/server/auth'
+import { canAccessRoom } from '@/lib/rooms'
+import { z } from 'zod'
+
+const uuid = z.string().uuid()
 import { TimetableEvent } from '@/utils/supabase/queries'
 
 type BookingRow = {
   id: string
+  user_id: string
   start_time: string
   end_time: string
   status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'cancelled_by_user'
@@ -16,18 +22,28 @@ type BookingRow = {
 }
 
 export async function getRoomBookings(roomId: string, excludeBookingId?: string): Promise<TimetableEvent[]> {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  if (!uuid.safeParse(roomId).success) return []
+  if (excludeBookingId !== undefined && !uuid.safeParse(excludeBookingId).success) return []
 
-  let isAdmin = false
-  if (user) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single()
-    isAdmin = profile?.role === 'admin'
-  }
+  const auth = await getAuthContext()
+  const user = auth?.user ?? null
+  const isAdmin = auth?.isAdmin ?? false
+  // Booker names are only for approved members (anyone can sign up).
+  const canSeeNames = auth?.isApproved ?? false
+
+  // bookings / profiles are not publicly readable any more (RLS), so the
+  // timetable is assembled here with the service role and only the fields
+  // each audience is allowed to see are returned below.
+  const supabase = createServiceClient()
+
+  // Same room visibility as the rest of the site: inactive / admin-only rooms
+  // are hidden from non-admins.
+  const { data: room } = await supabase
+    .from('rooms')
+    .select('is_active, admin_only')
+    .eq('id', roomId)
+    .maybeSingle()
+  if (!room || !canAccessRoom(room, isAdmin)) return []
 
   // Query bookings for the specific room
   // Filter out cancelled bookings
@@ -35,6 +51,7 @@ export async function getRoomBookings(roomId: string, excludeBookingId?: string)
     .from('bookings')
     .select(`
       id,
+      user_id,
       start_time,
       end_time,
       status,
@@ -62,7 +79,14 @@ export async function getRoomBookings(roomId: string, excludeBookingId?: string)
     return []
   }
 
-  const bookings = data as unknown as BookingRow[]
+  // Same visibility as before: everyone sees approved slots; pending requests
+  // are visible to admins and to their own applicant only.
+  const bookings = (data as unknown as BookingRow[]).filter(
+    (booking) =>
+      isAdmin ||
+      booking.status === 'approved' ||
+      (user !== null && booking.user_id === user.id),
+  )
 
   return bookings.map((booking) => {
     let title = ''
@@ -75,7 +99,7 @@ export async function getRoomBookings(roomId: string, excludeBookingId?: string)
     } else {
       // For regular users
       if (booking.status === 'approved') {
-        if (user) {
+        if (canSeeNames) {
           const userName = booking.profiles?.full_name || booking.profiles?.username || '未知使用者'
           title = `${userName} 預約`
         } else {

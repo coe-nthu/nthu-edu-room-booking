@@ -6,6 +6,7 @@ import {
   getNextSemester,
   isDateInLockedPeriod,
   isDateInSemester,
+  isDateInUpcomingSemester,
   isDateWithin4Months,
   isSameDay,
   type SemesterSetting,
@@ -112,5 +113,24 @@ describe("semester utilities", () => {
       isRestricted: false,
       message: null,
     });
+  });
+});
+
+describe("isDateInUpcomingSemester (預登記)", () => {
+  const semesters = [
+    { id: "a", semester_name: "上學期", start_date: "2026-09-01", end_date: "2027-01-31", is_next_semester_open: true, created_at: "", updated_at: "" },
+    { id: "b", semester_name: "下學期", start_date: "2027-02-01", end_date: "2027-06-30", is_next_semester_open: true, created_at: "", updated_at: "" },
+  ];
+  const now = new Date("2026-12-01T04:00:00Z");
+  it("flags dates in a semester that has not started", () => {
+    expect(isDateInUpcomingSemester(new Date("2027-03-01T02:00:00Z"), semesters, now)).toBe(true);
+  });
+  it("does not flag the current semester or dates outside semesters", () => {
+    expect(isDateInUpcomingSemester(new Date("2026-12-20T02:00:00Z"), semesters, now)).toBe(false);
+    expect(isDateInUpcomingSemester(new Date("2027-07-10T02:00:00Z"), semesters, now)).toBe(false);
+  });
+  it("uses the Taiwan calendar at the semester boundary", () => {
+    // 2027-02-01 00:30 台灣時間 = 2027-01-31 16:30 UTC
+    expect(isDateInUpcomingSemester(new Date("2027-01-31T16:30:00Z"), semesters, now)).toBe(true);
   });
 });

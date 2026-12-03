@@ -1,7 +1,9 @@
+import { requireAdminPage } from "@/lib/server/admin-page";
 import { getSemesterSettings } from "@/app/actions/admin-settings"
 import { SettingsClient } from "./settings-client"
 
 export default async function AdminSettingsPage() {
+  await requireAdminPage();
   const semesters = await getSemesterSettings()
 
   return (

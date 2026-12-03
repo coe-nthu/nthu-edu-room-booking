@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { Booking as BookingListItem } from "./booking-list";
 import { Loader2 } from "lucide-react";
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements";
 
 async function BookingsLoader({
   status,
@@ -61,7 +62,7 @@ export default async function AdminApprovalsPage({
     .single();
 
   if (profile?.role !== "admin") {
-    redirect("/dashboard");
+    redirect(ANNOUNCEMENT_PATH);
   }
 
   const params = await searchParams;

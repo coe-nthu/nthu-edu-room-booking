@@ -1,13 +1,15 @@
 import { createServerClient } from "@supabase/ssr";
+import { getSupabasePublicKey, getSupabaseUrl } from "@/utils/supabase/env";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { getSafeRedirectPath } from "@/lib/safe-redirect";
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
   const type = requestUrl.searchParams.get("type");
-  const next = requestUrl.searchParams.get("next") || "/dashboard";
+  const next = getSafeRedirectPath(requestUrl.searchParams.get("next"));
   const authErrorCode = requestUrl.searchParams.get("error_code");
   const authError = requestUrl.searchParams.get("error");
 
@@ -20,8 +22,8 @@ export async function GET(request: NextRequest) {
   if (code) {
     const cookieStore = await cookies();
     const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      getSupabaseUrl(),
+      getSupabasePublicKey(),
       {
         cookies: {
           getAll() {

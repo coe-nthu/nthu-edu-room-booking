@@ -43,6 +43,8 @@ describe("POST /api/bookings", () => {
     const { client } = createSupabaseQueryMock({});
     client.auth.getUser.mockResolvedValue({ data: { user: null } });
     createClientMock.mockResolvedValue(client);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(bookingRequest({}));
@@ -54,9 +56,13 @@ describe("POST /api/bookings", () => {
   });
 
   it("rejects invalid request bodies", async () => {
-    const { client } = createSupabaseQueryMock({});
+    const { client } = createSupabaseQueryMock({
+      profiles: [{ data: { role: "user", is_approved: true }, error: null }],
+    });
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(bookingRequest({ roomId: "not-a-uuid" }));
@@ -69,7 +75,7 @@ describe("POST /api/bookings", () => {
 
   it("rejects non-admin access to admin-only rooms", async () => {
     const { client } = createSupabaseQueryMock({
-      profiles: [{ data: { role: "user" }, error: null }],
+      profiles: [{ data: { role: "user", is_approved: true }, error: null }],
       rooms: [
         {
           data: {
@@ -85,6 +91,8 @@ describe("POST /api/bookings", () => {
     });
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(
@@ -104,7 +112,7 @@ describe("POST /api/bookings", () => {
 
   it("rejects admin bookings for inactive rooms unless the room is admin-only", async () => {
     const { client } = createSupabaseQueryMock({
-      profiles: [{ data: { role: "admin" }, error: null }],
+      profiles: [{ data: { role: "admin", is_approved: true }, error: null }],
       rooms: [
         {
           data: {
@@ -122,6 +130,8 @@ describe("POST /api/bookings", () => {
       data: { user: { id: "admin-1" } },
     });
     createClientMock.mockResolvedValue(client);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(
@@ -141,7 +151,7 @@ describe("POST /api/bookings", () => {
 
   it("rejects overlapping bookings", async () => {
     const { client } = createSupabaseQueryMock({
-      profiles: [{ data: { role: "user" }, error: null }],
+      profiles: [{ data: { role: "user", is_approved: true }, error: null }],
       rooms: [
         {
           data: {
@@ -160,6 +170,8 @@ describe("POST /api/bookings", () => {
           data: [
             {
               id: "existing-booking",
+              user_id: "someone-else",
+              status: "approved",
               start_time: "2026-05-20T01:30:00.000Z",
               end_time: "2026-05-20T02:30:00.000Z",
             },
@@ -170,6 +182,8 @@ describe("POST /api/bookings", () => {
     });
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(
@@ -189,7 +203,7 @@ describe("POST /api/bookings", () => {
 
   it("creates pending bookings for regular users", async () => {
     const { client, calls } = createSupabaseQueryMock({
-      profiles: [{ data: { role: "user" }, error: null }],
+      profiles: [{ data: { role: "user", is_approved: true }, error: null }],
       rooms: [
         {
           data: {
@@ -207,13 +221,12 @@ describe("POST /api/bookings", () => {
         { data: [], error: null },
         { data: [{ id: "new-booking", status: "pending" }], error: null },
       ],
-    });
-    const serviceClient = createSupabaseQueryMock({
       room_approvers: [{ data: [], error: null }],
-    }).client;
+    });
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
-    createServiceClientMock.mockReturnValue(serviceClient);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(
@@ -251,7 +264,7 @@ describe("POST /api/bookings", () => {
 
   it("creates multiple pending bookings in one request", async () => {
     const { client, calls } = createSupabaseQueryMock({
-      profiles: [{ data: { role: "user" }, error: null }],
+      profiles: [{ data: { role: "user", is_approved: true }, error: null }],
       rooms: [
         {
           data: {
@@ -275,20 +288,19 @@ describe("POST /api/bookings", () => {
           error: null,
         },
       ],
+      room_approvers: [
+        {
+          data: [{ user_id: "approver-1", step_order: 1, label: "導師" }],
+          error: null,
+        },
+      ],
+      booking_approval_steps: [{ data: null, error: null }],
     });
-    const { client: serviceClient, calls: serviceCalls } =
-      createSupabaseQueryMock({
-        room_approvers: [
-          {
-            data: [{ user_id: "approver-1", step_order: 1, label: "導師" }],
-            error: null,
-          },
-        ],
-        booking_approval_steps: [{ data: null, error: null }],
-      });
+    const serviceCalls = calls;
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
-    createServiceClientMock.mockReturnValue(serviceClient);
+    // Validation, reads and writes run on the service client after the auth check.
+    createServiceClientMock.mockReturnValue(client);
     const { POST } = await import("@/app/api/bookings/route");
 
     const response = await POST(

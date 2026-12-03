@@ -290,6 +290,55 @@ describe("BookingWidget", () => {
     ).toBeEnabled();
   });
 
+  it("shows the pre-registration notice when weekly repeats reach into the next semester", async () => {
+    useUserMock.mockReturnValue({
+      user: { id: "user-1", email: "user@example.com" },
+      loading: false,
+    });
+    const nextSemester = [
+      {
+        id: "s1",
+        semester_name: "上學期",
+        start_date: "2026-09-01",
+        end_date: "2027-01-31",
+        is_next_semester_open: true,
+        created_at: "",
+        updated_at: "",
+      },
+    ] as SemesterSetting[];
+    const renderWith = (repeatUntil: string) => {
+      localStorage.setItem(
+        "pendingBooking_room-1",
+        JSON.stringify({
+          start: selectedSlot.start.toISOString(),
+          end: selectedSlot.end.toISOString(),
+          purpose: "社團活動討論",
+          recurrenceFrequency: "weekly",
+          repeatUntil,
+        }),
+      );
+      return render(
+        <BookingWidget
+          room={room({ room_type: "Teaching" })}
+          semesters={nextSemester}
+          isAdmin={false}
+          selectedSlot={selectedSlot}
+          onChange={vi.fn()}
+        />,
+      );
+    };
+
+    // 6/11 (summer break) weekly until 9/10 → 9/3 and 9/10 are in the semester that has not started.
+    const first = renderWith("2026-09-09T16:00:00.000Z");
+    expect(await screen.findByTestId("pre-registration-notice-dialog")).toBeInTheDocument();
+    first.unmount();
+
+    // Until 8/27 → all in the summer break, no notice.
+    renderWith("2026-08-26T16:00:00.000Z");
+    expect(await screen.findByText("確認預約資訊")).toBeInTheDocument();
+    expect(screen.queryByTestId("pre-registration-notice-dialog")).not.toBeInTheDocument();
+  });
+
   it("lets users expand the full recurring date list", async () => {
     const user = userEvent.setup();
     useUserMock.mockReturnValue({

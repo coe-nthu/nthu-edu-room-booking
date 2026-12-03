@@ -16,6 +16,8 @@ import {
   LogIn,
   ShieldCheck,
   BarChart3,
+  Megaphone,
+  CalendarX2,
 } from "lucide-react";
 import {
   Sidebar,
@@ -45,8 +47,15 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { Skeleton } from "@/components/ui/skeleton";
+import { countMyOpenScheduleConflicts } from "@/app/actions/my-schedule-conflicts";
 
 const items = [
+  {
+    title: "公告",
+    url: "/dashboard/announcement",
+    icon: Megaphone,
+    highlight: false,
+  },
   {
     title: "借用規則",
     url: "/dashboard/rules",
@@ -97,6 +106,11 @@ const adminItems = [
     icon: LayoutDashboard,
   },
   {
+    title: "課表衝突處理",
+    url: "/dashboard/admin/schedule-conflicts",
+    icon: CalendarX2,
+  },
+  {
     title: "借用統計",
     url: "/dashboard/admin/room-analytics",
     icon: BarChart3,
@@ -135,7 +149,9 @@ const approverItems = [
 export function AppSidebar() {
   const { user } = useUser();
   const [isAdmin, setIsAdmin] = useState(false);
+  const [displayName, setDisplayName] = useState<string | null>(null);
   const [isApprover, setIsApprover] = useState(false);
+  const [myConflictCount, setMyConflictCount] = useState(0);
   const [mounted, setMounted] = useState(false);
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -160,22 +176,26 @@ export function AppSidebar() {
       if (!user) {
         setIsAdmin(false);
         setIsApprover(false);
+        setMyConflictCount(0);
         return;
       }
 
-      const [profileResult, approverResult] = await Promise.all([
-        supabase.from("profiles").select("role").eq("id", user.id).single(),
+      const [profileResult, approverResult, conflictCount] = await Promise.all([
+        supabase.from("profiles").select("role, full_name").eq("id", user.id).single(),
         supabase
           .from("room_approvers")
           .select("id")
           .eq("user_id", user.id)
           .limit(1),
+        countMyOpenScheduleConflicts().catch(() => 0),
       ]);
 
       if (isCancelled) return;
 
       setIsAdmin(profileResult.data?.role === "admin");
+      setDisplayName(profileResult.data?.full_name?.trim() || null);
       setIsApprover(!!approverResult.data && approverResult.data.length > 0);
+      setMyConflictCount(conflictCount);
     };
 
     checkAdmin();
@@ -223,6 +243,19 @@ export function AppSidebar() {
                   if (item.title === "我的預約" && !user) return false;
                   return true;
                 })
+                .flatMap((item) =>
+                  item.title === "我的預約" && myConflictCount > 0
+                    ? [
+                        item,
+                        {
+                          title: `課表衝突待處理（${myConflictCount}）`,
+                          url: "/dashboard/my-conflicts",
+                          icon: CalendarX2,
+                          highlight: true,
+                        },
+                      ]
+                    : [item],
+                )
                 .map((item) => (
                   <SidebarMenuItem key={item.title}>
                     <SidebarMenuButton
@@ -327,7 +360,7 @@ export function AppSidebar() {
                       </Avatar>
                       <div className="grid flex-1 text-left text-sm leading-tight">
                         <span className="truncate font-semibold">
-                          {user?.email?.split("@")[0] || "User"}
+                          {displayName || user?.email?.split("@")[0] || "User"}
                         </span>
                         <span className="truncate text-xs">
                           {user?.email || ""}
@@ -354,7 +387,7 @@ export function AppSidebar() {
                         </Avatar>
                         <div className="grid flex-1 text-left text-sm leading-tight">
                           <span className="truncate font-semibold">
-                            {user?.email?.split("@")[0] || "User"}
+                            {displayName || user?.email?.split("@")[0] || "User"}
                           </span>
                           <span className="truncate text-xs">
                             {user?.email || ""}

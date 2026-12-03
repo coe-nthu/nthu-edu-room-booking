@@ -55,6 +55,18 @@ export function createSupabaseQueryMock(resultsByTable: ResultQueue) {
         calls.push({ table, method: "gte", args });
         return query;
       }),
+      lt: vi.fn((...args: unknown[]) => {
+        calls.push({ table, method: "lt", args });
+        return query;
+      }),
+      gt: vi.fn((...args: unknown[]) => {
+        calls.push({ table, method: "gt", args });
+        return query;
+      }),
+      limit: vi.fn((...args: unknown[]) => {
+        calls.push({ table, method: "limit", args });
+        return query;
+      }),
       neq: vi.fn((...args: unknown[]) => {
         calls.push({ table, method: "neq", args });
         return query;
@@ -72,6 +84,7 @@ export function createSupabaseQueryMock(resultsByTable: ResultQueue) {
         return query;
       }),
       single: vi.fn(async () => nextResult(table)),
+      maybeSingle: vi.fn(async () => nextResult(table)),
       then: (
         resolve: (value: QueryResult) => unknown,
         reject?: (reason: unknown) => unknown,

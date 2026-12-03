@@ -1,56 +1,36 @@
-import { createClient } from "@/utils/supabase/server";
+import { createServiceClient } from "@/utils/supabase/service";
 import { NextResponse } from "next/server";
+import { authErrorStatus, requireAdmin } from "@/lib/server/auth";
+import {
+  WorkflowError,
+  rejectBookingRequest,
+} from "@/lib/server/booking-workflow";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const bookingId = (await params).id;
-  const json = await request.json();
-  const { reason } = json;
 
-  const supabase = await createClient();
+  try {
+    await requireAdmin();
+    const json = await request.json().catch(() => ({}));
+    const reason =
+      typeof json?.reason === "string" ? json.reason.slice(0, 1000) : null;
 
-  // Admin check
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user)
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-
-  if (profile?.role !== "admin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const { data: booking } = await supabase
-    .from("bookings")
-    .select("recurrence_group_id")
-    .eq("id", bookingId)
-    .single();
-
-  if (!booking) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
-  // Reject
-  const updateQuery = supabase.from("bookings").update({
-    status: "rejected",
-    rejection_reason: reason || null,
-  });
-  const { error } = booking.recurrence_group_id
-    ? await updateQuery.eq("recurrence_group_id", booking.recurrence_group_id)
-    : await updateQuery.eq("id", bookingId);
-
-  if (error)
+    await rejectBookingRequest(createServiceClient(), bookingId, reason);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    const status =
+      authErrorStatus(error) ??
+      (error instanceof WorkflowError ? error.status : null);
+    if (status) {
+      return NextResponse.json(
+        { error: (error as Error).message },
+        { status },
+      );
+    }
+    console.error(error);
     return NextResponse.json({ error: "Update failed" }, { status: 500 });
-
-  // TODO: Insert audit log
-
-  return NextResponse.json({ success: true });
+  }
 }

@@ -1,3 +1,4 @@
+import { requireAdminPage } from "@/lib/server/admin-page";
 import { Suspense } from "react"
 import { AdminUsersClient } from "./admin-users-client"
 import { getUsers } from "@/app/actions/admin-users"
@@ -10,7 +11,8 @@ async function UsersLoader() {
     return <AdminUsersClient initialUsers={users} />
 }
 
-export default function AdminUsersPage() {
+export default async function AdminUsersPage() {
+  await requireAdminPage();
     return (
         <Suspense fallback={
             <div className="flex h-[50vh] w-full items-center justify-center">

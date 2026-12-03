@@ -1,6 +1,10 @@
-import { createClient } from "@/utils/supabase/server";
 import { createServiceClient } from "@/utils/supabase/service";
 import { canUserCancelBooking } from "@/lib/booking-cancellation";
+import {
+  closeConflictsOfWithdrawnBookings,
+  handOverApprovalSteps,
+} from "@/lib/server/booking-workflow";
+import { authErrorStatus, requireUser } from "@/lib/server/auth";
 import { NextResponse } from "next/server";
 
 export async function POST(
@@ -8,29 +12,29 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const bookingId = (await params).id;
-  const supabase = await createClient();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  let userId: string;
+  try {
+    // Cancelling one's own booking is allowed even if approval was revoked.
+    ({
+      user: { id: userId },
+    } = await requireUser());
+  } catch (error) {
+    const status = authErrorStatus(error) ?? 500;
+    return NextResponse.json({ error: "Unauthorized" }, { status });
   }
+
+  const supabaseAdmin = createServiceClient();
 
   // Verify ownership and status before cancelling
-  const { data: booking, error: fetchError } = await supabase
+  const { data: booking } = await supabaseAdmin
     .from("bookings")
-    .select("user_id, status, start_time")
+    .select("user_id, status, start_time, recurrence_group_id")
     .eq("id", bookingId)
-    .single();
+    .maybeSingle();
 
-  if (fetchError || !booking) {
+  if (!booking || booking.user_id !== userId) {
     return NextResponse.json({ error: "Booking not found" }, { status: 404 });
-  }
-
-  if (booking.user_id !== user.id) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   if (!canUserCancelBooking(booking.status, booking.start_time)) {
@@ -40,14 +44,25 @@ export async function POST(
     );
   }
 
-  const supabaseAdmin = createServiceClient();
   const { error: updateError } = await supabaseAdmin
     .from("bookings")
     .update({ status: "cancelled_by_user" })
-    .eq("id", bookingId);
+    .eq("id", bookingId)
+    .eq("user_id", userId)
+    .in("status", ["pending", "approved"]);
 
   if (updateError) {
     return NextResponse.json({ error: "Update failed" }, { status: 500 });
+  }
+
+  // A recurring request keeps its approval chain on another pending member.
+  try {
+    await handOverApprovalSteps(supabaseAdmin, {
+      id: bookingId,
+      recurrence_group_id: booking.recurrence_group_id ?? null,
+    });
+  } catch (error) {
+    console.error("Failed to hand over approval steps:", error);
   }
 
   // If the booking was still moving through a multi-level approval flow,
@@ -68,6 +83,8 @@ export async function POST(
       stepUpdateError,
     );
   }
+
+  await closeConflictsOfWithdrawnBookings(supabaseAdmin, [bookingId], "借用人已於「我的預約」取消");
 
   return NextResponse.json({ success: true });
 }

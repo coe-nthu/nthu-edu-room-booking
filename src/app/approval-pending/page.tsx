@@ -5,6 +5,7 @@ import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
 import { LogOut, Clock } from "lucide-react";
 import { useCallback, useEffect, useMemo } from "react";
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements";
 
 export default function ApprovalPendingPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -28,7 +29,7 @@ export default function ApprovalPendingPage() {
       .single();
 
     if (profile?.role === "admin" || profile?.is_approved) {
-      router.replace("/dashboard");
+      router.replace(ANNOUNCEMENT_PATH);
     }
   }, [router, supabase]);
 

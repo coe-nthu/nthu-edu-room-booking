@@ -2,7 +2,8 @@
 
 import { createServiceClient } from "@/utils/supabase/service";
 import { createClient } from "@/utils/supabase/server";
-import { Resend } from "resend";
+import { sendMail } from "@/lib/server/mailer";
+import { renderMail } from "@/lib/server/mail-templates";
 import { revalidatePath } from "next/cache";
 
 export type AdminUser = {
@@ -95,7 +96,7 @@ export async function getUsers(): Promise<AdminUser[]> {
   return mergedUsers;
 }
 
-export async function approveUser(userId: string, email: string) {
+export async function approveUser(userId: string, _email?: string) {
   await requireAdmin();
   const supabaseAdmin = createServiceClient();
 
@@ -107,32 +108,30 @@ export async function approveUser(userId: string, email: string) {
 
   if (error) throw error;
 
-  // Send notification email
-  const resendApiKey = process.env.RESEND_API_KEY;
-  if (resendApiKey) {
-    try {
-      const resend = new Resend(resendApiKey);
-      const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-
-      await resend.emails.send({
-        from: "竹師教育學院空間借用與修繕系統 <no-reply@will-cheng.com>", // Update this with your verified domain
-        to: email,
-        subject: "您的帳號已通過審核",
-        html: `
-          <h2>帳號審核通過通知</h2>
-          <p>您好：</p>
-          <p>您的空間借用與修繕系統帳號已通過管理員審核。</p>
-          <p>您現在可以登入系統進行空間借用與修繕通報了。</p>
-          <p>
-            <a href="${appUrl}/login" style="display: inline-block; padding: 10px 20px; background-color: #0f172a; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold;">前往登入</a>
-          </p>
-          <hr />
-          <p style="font-size: 12px; color: #666;">此信件由系統自動發送，請勿回覆。</p>
-        `,
-      });
-    } catch (emailError) {
-      console.error("Failed to send approval email:", emailError);
+  // Send notification email to the account's own address (looked up
+  // server-side rather than trusting the address passed from the browser).
+  const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
+  const email = authUser.user?.email;
+  if (email) {
+    const { html, text } = renderMail({
+      heading: "帳號審核通過通知",
+      greeting: "您好：",
+      paragraphs: [
+        "您的空間借用與修繕系統帳號已通過管理員審核。",
+        "您現在可以登入系統進行空間借用與修繕通報了。",
+      ],
+      action: { label: "前往登入", path: "/login" },
+    });
+    const result = await sendMail({
+      to: email,
+      subject: "您的帳號已通過審核",
+      html,
+      text,
+      tag: "account.approved",
+    });
+    if (!result.ok) {
       // Don't block approval if email fails
+      console.error("Failed to send approval email:", result.error);
     }
   }
 

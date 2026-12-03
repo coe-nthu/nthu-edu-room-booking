@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { toast } from "sonner"
 import { Loader2 } from "lucide-react"
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements"
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState("")
@@ -40,7 +41,7 @@ export default function ResetPasswordPage() {
       if (error) throw error
 
       toast.success("密碼已成功重設")
-      router.push("/dashboard")
+      router.push(ANNOUNCEMENT_PATH)
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "重設密碼失敗"
       toast.error(message)

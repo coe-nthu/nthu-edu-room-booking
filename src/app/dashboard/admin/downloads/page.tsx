@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getAdminDocumentDownloadContent } from "@/app/actions/document-downloads";
 import { createClient } from "@/utils/supabase/server";
 import { DocumentDownloadsClient } from "./document-downloads-client";
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements";
 
 export default async function AdminDocumentDownloadsPage() {
   const supabase = await createClient();
@@ -19,7 +20,7 @@ export default async function AdminDocumentDownloadsPage() {
     .single();
 
   if (profile?.role !== "admin") {
-    redirect("/dashboard");
+    redirect(ANNOUNCEMENT_PATH);
   }
 
   const content = await getAdminDocumentDownloadContent();

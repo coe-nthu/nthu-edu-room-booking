@@ -50,6 +50,12 @@ type AdminRoomsClientProps = {
 
 export function AdminRoomsClient({ initialRooms }: AdminRoomsClientProps) {
   const [rooms, setRooms] = useState(initialRooms);
+  // Pick up fresh server data after router.refresh() (e.g. a room was saved).
+  const [syncedRooms, setSyncedRooms] = useState(initialRooms);
+  if (syncedRooms !== initialRooms) {
+    setSyncedRooms(initialRooms);
+    setRooms(initialRooms);
+  }
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [targetRoom, setTargetRoom] = useState<{
     id: string;
@@ -351,8 +357,11 @@ export function AdminRoomsClient({ initialRooms }: AdminRoomsClientProps) {
                 <TableCell>{room.room_type}</TableCell>
                 <TableCell>{room.floor}</TableCell>
                 <TableCell>{room.capacity}</TableCell>
-                <TableCell className="max-w-[180px] truncate text-muted-foreground">
-                  {room.admin_note?.trim() || "無"}
+                <TableCell className="max-w-[180px] text-muted-foreground">
+                  <div className="truncate">{room.admin_note?.trim() || "無"}</div>
+                  {room.alert_message?.trim() && (
+                    <Badge variant="destructive" className="mt-1">強力提醒</Badge>
+                  )}
                 </TableCell>
                 <TableCell>
                   {room.admin_only ? (

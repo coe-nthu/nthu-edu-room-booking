@@ -40,7 +40,7 @@ describe("POST /api/bookings/[id]/cancel", () => {
   });
 
   it("allows owners to cancel future approved bookings", async () => {
-    const { client } = createSupabaseQueryMock({
+    const { client, calls } = createSupabaseQueryMock({
       bookings: [
         {
           data: {
@@ -52,14 +52,12 @@ describe("POST /api/bookings/[id]/cancel", () => {
         },
         { data: null, error: null },
       ],
+      booking_approval_steps: [{ data: null, error: null }],
     });
-    const { client: serviceClient, calls: serviceCalls } =
-      createSupabaseQueryMock({
-        booking_approval_steps: [{ data: null, error: null }],
-      });
+    const serviceCalls = calls;
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
-    createServiceClientMock.mockReturnValue(serviceClient);
+    createServiceClientMock.mockReturnValue(client);
 
     const response = await cancelBooking();
 
@@ -70,6 +68,14 @@ describe("POST /api/bookings/[id]/cancel", () => {
         table: "bookings",
         method: "update",
         args: [{ status: "cancelled_by_user" }],
+      }),
+    );
+    // Its open class-schedule conflicts are closed right away.
+    expect(serviceCalls).toContainEqual(
+      expect.objectContaining({
+        table: "schedule_conflicts",
+        method: "update",
+        args: [expect.objectContaining({ status: "cancelled" })],
       }),
     );
     expect(serviceCalls).toContainEqual(
@@ -87,7 +93,7 @@ describe("POST /api/bookings/[id]/cancel", () => {
   });
 
   it("rejects bookings that have already started", async () => {
-    const { client } = createSupabaseQueryMock({
+    const { client, calls } = createSupabaseQueryMock({
       bookings: [
         {
           data: {
@@ -101,6 +107,7 @@ describe("POST /api/bookings/[id]/cancel", () => {
     });
     client.auth.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
     createClientMock.mockResolvedValue(client);
+    createServiceClientMock.mockReturnValue(client);
 
     const response = await cancelBooking();
 
@@ -108,6 +115,8 @@ describe("POST /api/bookings/[id]/cancel", () => {
     await expect(responseJson(response)).resolves.toEqual({
       error: "只能取消尚未開始的待審核或已核准預約",
     });
-    expect(createServiceClientMock).not.toHaveBeenCalled();
+    expect(calls).not.toContainEqual(
+      expect.objectContaining({ table: "bookings", method: "update" }),
+    );
   });
 });

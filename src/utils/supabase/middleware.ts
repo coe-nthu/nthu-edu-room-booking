@@ -1,23 +1,41 @@
 import { createServerClient } from "@supabase/ssr";
+import { getSupabasePublicKey, getSupabaseUrl } from "./env";
 import { NextResponse, type NextRequest } from "next/server";
+import { ANNOUNCEMENT_PATH } from "@/lib/announcements";
 
 const publicPaths = [
   "/login",
   "/auth",
   "/reset-password",
+  "/dashboard/announcement",
   "/dashboard/spaces",
   "/dashboard/rules",
   "/dashboard/downloads",
   "/dashboard/report",
   "/dashboard/report/records",
+  // Vercel Cron; the route checks CRON_SECRET itself.
+  "/api/cron",
 ];
 
-export async function updateSession(request: NextRequest) {
-  const isPublicPath = publicPaths.some((path) =>
-    request.nextUrl.pathname.startsWith(path),
-  );
+const adminPathsOpenToApprovers = ["/dashboard/admin/approver-review"];
 
-  if (isPublicPath || request.nextUrl.pathname === "/") {
+export function isAdminOnlyPath(pathname: string) {
+  if (pathname !== "/dashboard/admin" && !pathname.startsWith("/dashboard/admin/")) {
+    return false;
+  }
+  return !adminPathsOpenToApprovers.some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`),
+  );
+}
+
+export function isPublicPath(pathname: string) {
+  return publicPaths.some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`),
+  );
+}
+
+export async function updateSession(request: NextRequest) {
+  if (isPublicPath(request.nextUrl.pathname) || request.nextUrl.pathname === "/") {
     return NextResponse.next({ request });
   }
 
@@ -26,8 +44,8 @@ export async function updateSession(request: NextRequest) {
   });
 
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    getSupabaseUrl(),
+    getSupabasePublicKey(),
     {
       cookies: {
         getAll() {
@@ -54,78 +72,53 @@ export async function updateSession(request: NextRequest) {
 
   // If user is not logged in and trying to access a protected route
   if (!user) {
+    // Visitors opening the bare dashboard URL (often shared) land on the
+    // public announcement board, not the login page. Only the exact
+    // "/dashboard" path — sub-pages stay protected.
+    if (request.nextUrl.pathname === "/dashboard") {
+      return NextResponse.redirect(new URL(ANNOUNCEMENT_PATH, request.url));
+    }
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  if (user) {
-    let isApproved = false;
-    let isAdmin = false;
-    let statusSource = "none";
+  // Always read approval/role from the database. (The former
+  // "user_auth_status" cookie cache was unsigned and could be forged.)
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("is_approved, role")
+    .eq("id", user.id)
+    .maybeSingle();
 
-    const cachedStatus = request.cookies.get("user_auth_status")?.value;
-    if (cachedStatus) {
-      try {
-        const parsed = JSON.parse(cachedStatus);
-        if (
-          parsed.userId === user.id &&
-          (parsed.isApproved || parsed.isAdmin)
-        ) {
-          isApproved = parsed.isApproved;
-          isAdmin = parsed.isAdmin;
-          statusSource = "cookie";
-        }
-      } catch (e) {
-        console.error("Cookie parse error", e);
-      }
-    }
+  if (error) {
+    console.error("Middleware profile fetch error:", error);
+  }
 
-    if (statusSource === "none") {
-      // Fetch profile to check approval status and role if not cached
-      const { data: profile, error } = await supabase
-        .from("profiles")
-        .select("is_approved, role")
-        .eq("id", user.id)
-        .single();
+  const isAdmin = profile?.role === "admin";
+  const isApproved = isAdmin || (profile?.is_approved ?? false);
+  const pathname = request.nextUrl.pathname;
+  const isPendingPage = pathname === "/approval-pending";
 
-      if (error) {
-        console.error("Middleware profile fetch error:", error);
-      }
+  // Clean up the legacy cache cookie if a browser still has it.
+  if (request.cookies.get("user_auth_status")) {
+    supabaseResponse.cookies.delete("user_auth_status");
+  }
 
-      isAdmin = profile?.role === "admin";
-      isApproved = isAdmin || (profile?.is_approved ?? false);
+  // If not approved and trying to access protected pages, redirect to pending page
+  if (!isApproved && !isPendingPage) {
+    return NextResponse.redirect(new URL("/approval-pending", request.url));
+  }
 
-      if (isApproved) {
-        // Cache approved users briefly, but never cache pending status so approval
-        // changes can take effect immediately on the pending page.
-        supabaseResponse.cookies.set(
-          "user_auth_status",
-          JSON.stringify({ userId: user.id, isApproved, isAdmin }),
-          {
-            maxAge: 300,
-            httpOnly: true,
-            sameSite: "lax",
-            path: "/",
-          },
-        );
-      } else {
-        supabaseResponse.cookies.delete("user_auth_status");
-      }
-    }
+  // If approved but trying to access pending page, redirect to dashboard
+  if (isApproved && isPendingPage) {
+    return NextResponse.redirect(new URL(ANNOUNCEMENT_PATH, request.url));
+  }
 
-    const isPendingPage = request.nextUrl.pathname === "/approval-pending";
-
-    // Debug logging (remove in production if needed)
-    // console.log(`Middleware Check: User ${user.email}, Role: ${profile?.role}, Approved: ${profile?.is_approved}, isAdmin: ${isAdmin}`)
-
-    // If not approved and trying to access protected pages, redirect to pending page
-    if (!isApproved && !isPendingPage) {
-      return NextResponse.redirect(new URL("/approval-pending", request.url));
-    }
-
-    // If approved but trying to access pending page, redirect to dashboard
-    if (isApproved && isPendingPage) {
-      return NextResponse.redirect(new URL("/dashboard", request.url));
-    }
+  // Admin area: admins only (room approvers may open their review page).
+  if (
+    isAdminOnlyPath(pathname) &&
+    !isAdmin
+  ) {
+    return NextResponse.redirect(new URL(ANNOUNCEMENT_PATH, request.url));
   }
 
   return supabaseResponse;

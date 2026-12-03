@@ -1,6 +1,16 @@
 /**
  * Semester utility functions for booking restrictions
+ *
+ * All date logic uses the Taiwan calendar so the server (UTC on Vercel) and
+ * the browser agree.
  */
+
+import {
+  addTaipeiMonths,
+  isSameTaipeiDay,
+  startOfTaipeiDay,
+  toTaipeiDateString,
+} from "@/lib/taipei-time"
 
 export type SemesterSetting = {
   id: string
@@ -13,59 +23,36 @@ export type SemesterSetting = {
 }
 
 /**
- * Check if two dates are on the same day (ignoring time)
+ * Check if two dates are on the same Taiwan calendar day (timezone-independent)
  */
 export function isSameDay(date1: Date, date2: Date): boolean {
-  return (
-    date1.getFullYear() === date2.getFullYear() &&
-    date1.getMonth() === date2.getMonth() &&
-    date1.getDate() === date2.getDate()
-  )
+  return isSameTaipeiDay(date1, date2)
 }
 
 /**
- * Check if a date is within 4 months from today
+ * Check if a date is within 4 months from today (Taiwan calendar)
  */
 export function isDateWithin4Months(date: Date): boolean {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  
-  const fourMonthsLater = new Date(today)
-  fourMonthsLater.setMonth(fourMonthsLater.getMonth() + 4)
-  
-  const targetDate = new Date(date)
-  targetDate.setHours(0, 0, 0, 0)
-  
-  return targetDate <= fourMonthsLater
+  return startOfTaipeiDay(date).getTime() <= getMaxBookableDate().getTime()
 }
 
 /**
- * Get the maximum bookable date (4 months from today)
+ * Get the maximum bookable date (00:00 Taiwan time, 4 months from today)
  */
 export function getMaxBookableDate(): Date {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  
-  const maxDate = new Date(today)
-  maxDate.setMonth(maxDate.getMonth() + 4)
-  
-  return maxDate
+  return addTaipeiMonths(new Date(), 4)
 }
 
 /**
- * Determine if a date falls within a semester's date range
+ * Determine if a date falls within a semester's date range (Taiwan calendar,
+ * both ends inclusive). start_date / end_date are "YYYY-MM-DD" strings.
  */
 export function isDateInSemester(date: Date, semester: SemesterSetting): boolean {
-  const targetDate = new Date(date)
-  targetDate.setHours(0, 0, 0, 0)
-  
-  const startDate = new Date(semester.start_date)
-  startDate.setHours(0, 0, 0, 0)
-  
-  const endDate = new Date(semester.end_date)
-  endDate.setHours(23, 59, 59, 999)
-  
-  return targetDate >= startDate && targetDate <= endDate
+  const target = toTaipeiDateString(date)
+  return (
+    target >= semester.start_date.slice(0, 10) &&
+    target <= semester.end_date.slice(0, 10)
+  )
 }
 
 /**
@@ -91,25 +78,20 @@ export function getCurrentSemester(semesters: SemesterSetting[]): SemesterSettin
 export function getNextSemester(semesters: SemesterSetting[], currentSemester: SemesterSetting | null): SemesterSetting | null {
   if (!currentSemester) {
     // If no current semester, find the nearest upcoming one
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    
+    const today = toTaipeiDateString(new Date())
+
     let nearestSemester: SemesterSetting | null = null
-    let nearestDiff = Infinity
-    
+
     for (const semester of semesters) {
-      const startDate = new Date(semester.start_date)
-      startDate.setHours(0, 0, 0, 0)
-      
-      if (startDate > today) {
-        const diff = startDate.getTime() - today.getTime()
-        if (diff < nearestDiff) {
-          nearestDiff = diff
-          nearestSemester = semester
-        }
+      const startDate = semester.start_date.slice(0, 10)
+      if (
+        startDate > today &&
+        (!nearestSemester || startDate < nearestSemester.start_date.slice(0, 10))
+      ) {
+        nearestSemester = semester
       }
     }
-    
+
     return nearestSemester
   }
   
@@ -199,3 +181,20 @@ export function checkDateRestrictions(
   }
 }
 
+
+/** 下學期課表確認前的借用屬「預登記」：日期落在尚未開始的學期內 */
+export const PRE_REGISTRATION_NOTICE =
+  '此日期屬於尚未開始的學期，該學期課表確認前，所有借用皆為「預登記」。' +
+  '課表公布（含加退選調整）後，若與上課時段重疊，上課優先、借用須讓出；' +
+  '系統會以 email 及登入提醒通知您，請於期限內到「我的課表衝突」自行改借其他空間或取消。'
+
+export function isDateInUpcomingSemester(
+  date: Date,
+  semesters: SemesterSetting[],
+  now: Date = new Date(),
+): boolean {
+  const today = toTaipeiDateString(now)
+  return semesters.some(
+    (semester) => semester.start_date.slice(0, 10) > today && isDateInSemester(date, semester),
+  )
+}

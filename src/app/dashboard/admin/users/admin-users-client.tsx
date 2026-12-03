@@ -28,6 +28,7 @@ import {
 } from "@/app/actions/admin-users"
 import { Loader2, Trash2, Shield, ShieldOff, CheckCircle, Search, Mail, Phone, Building, User as UserIcon, Calendar } from "lucide-react"
 import { format } from "date-fns"
+import { toTaipeiWallClock } from "@/lib/taipei-time"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,13 +41,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
+import { USER_TYPE_LABELS } from "@/lib/user-types"
 
-const USER_TYPE_LABELS: Record<string, string> = {
-  teacher: "教師",
-  staff: "職員",
-  assistant: "助教",
-  student: "學生",
-}
 
 export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }) {
   const [users, setUsers] = useState<AdminUser[]>(initialUsers)
@@ -203,7 +199,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
                     <span className="text-muted-foreground">未設定</span>
                   )}
                 </TableCell>
-                <TableCell>{format(new Date(user.created_at), 'yyyy/MM/dd HH:mm')}</TableCell>
+                <TableCell>{format(toTaipeiWallClock(user.created_at), 'yyyy/MM/dd HH:mm')}</TableCell>
                 <TableCell>
                   {user.is_approved ? (
                     <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">
@@ -374,7 +370,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
                     註冊時間
                   </div>
                   <div className="col-span-4 sm:col-span-3">
-                    {format(new Date(selectedUser.created_at), 'yyyy/MM/dd HH:mm')}
+                    {format(toTaipeiWallClock(selectedUser.created_at), 'yyyy/MM/dd HH:mm')}
                   </div>
                 </div>
 

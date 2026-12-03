@@ -1,4 +1,5 @@
 import { createClient } from '@/utils/supabase/server'
+import { createServiceClient } from '@/utils/supabase/service'
 
 export const ROOM_CARD_COLUMNS = `
   id,
@@ -11,7 +12,10 @@ export const ROOM_CARD_COLUMNS = `
   image_urls,
   is_active,
   admin_only,
-  admin_note
+  admin_note,
+  alert_message,
+  access_methods,
+  access_other
 `
 
 export const ROOM_DETAIL_COLUMNS = `
@@ -28,7 +32,10 @@ export const ROOM_DETAIL_COLUMNS = `
   is_active,
   allow_noon,
   admin_only,
-  admin_note
+  admin_note,
+  alert_message,
+  access_methods,
+  access_other
 `
 
 export type Room = {
@@ -50,6 +57,9 @@ export type Room = {
   allow_noon: boolean | null
   admin_only: boolean | null
   admin_note?: string | null
+  alert_message?: string | null
+  access_methods?: string[] | null
+  access_other?: string | null
 }
 
  
@@ -143,12 +153,19 @@ export type MaintenanceRecord = {
   is_hidden: boolean
 }
 
+// Public "報修紀錄" page. The raw table is not readable by visitors (it holds
+// the reporter's email / phone), so read an explicit list of safe columns
+// server-side with the service role.
+export const PUBLIC_MAINTENANCE_COLUMNS =
+  'id, created_at, applicant_name, unit, location, description, status, admin_notes, attachments, is_hidden'
+
 export async function getMaintenanceRecords(): Promise<MaintenanceRecord[]> {
-  const supabase = await createClient()
-  
+  const supabase = createServiceClient()
+
   const { data, error } = await supabase
     .from('maintenance_requests')
-    .select('*')
+    .select(PUBLIC_MAINTENANCE_COLUMNS)
+    .eq('is_hidden', false)
     .order('created_at', { ascending: false })
 
   if (error) {
@@ -156,7 +173,7 @@ export async function getMaintenanceRecords(): Promise<MaintenanceRecord[]> {
     return []
   }
 
-  return data as MaintenanceRecord[]
+  return data as unknown as MaintenanceRecord[]
 }
 
 export async function getUserBookings(): Promise<Booking[]> {
