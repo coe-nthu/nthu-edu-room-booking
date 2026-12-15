@@ -13,11 +13,13 @@ import { Resend } from "resend";
  *   disabled – drop messages (logged)
  * Default: "resend" when RESEND_API_KEY is set, otherwise "disabled".
  *
- * MAIL_FROM sets the sender. When it is not configured the legacy sender is
- * used so an existing deployment keeps working until the env var is added.
+ * MAIL_FROM overrides the sender. The domain must be verified in Resend.
  */
-export const LEGACY_MAIL_FROM =
-  "竹師教育學院空間借用與修繕系統 <no-reply@will-cheng.com>";
+export const DEFAULT_MAIL_FROM =
+  "竹師教育學院空間借用與修繕系統 <no-reply@coe-nthu.tw>";
+
+/** Waits between attempts when Resend's per-second limit is hit. */
+const RATE_LIMIT_RETRY_MS = [1100, 2200, 3300];
 
 export type MailMessage = {
   to: string;
@@ -41,7 +43,7 @@ function getDriver(): MailDriver {
 }
 
 export function getMailFrom() {
-  return process.env.MAIL_FROM?.trim() || LEGACY_MAIL_FROM;
+  return process.env.MAIL_FROM?.trim() || DEFAULT_MAIL_FROM;
 }
 
 export function getAppUrl() {
@@ -81,14 +83,24 @@ export async function sendMail(message: MailMessage): Promise<MailResult> {
     const apiKey = process.env.RESEND_API_KEY;
     if (!apiKey) return { ok: false, error: "RESEND_API_KEY is not set" };
 
-    const { data, error } = await new Resend(apiKey).emails.send({
-      from: getMailFrom(),
-      to: message.to,
-      subject: message.subject,
-      html: message.html,
-      text: message.text,
-      tags: [{ name: "category", value: message.tag.replace(/[^a-zA-Z0-9_-]/g, "_") }],
-    });
+    const resend = new Resend(apiKey);
+    const send = () =>
+      resend.emails.send({
+        from: getMailFrom(),
+        to: message.to,
+        subject: message.subject,
+        html: message.html,
+        text: message.text,
+        tags: [{ name: "category", value: message.tag.replace(/[^a-zA-Z0-9_-]/g, "_") }],
+      });
+
+    let { data, error } = await send();
+    // A rate-limited request was not accepted, so sending it again is safe.
+    for (const delay of RATE_LIMIT_RETRY_MS) {
+      if (error?.name !== "rate_limit_exceeded") break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      ({ data, error } = await send());
+    }
 
     if (error) return { ok: false, error: error.message };
     return { ok: true, id: data?.id };
