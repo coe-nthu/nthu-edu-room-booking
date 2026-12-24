@@ -86,7 +86,7 @@ export function NotificationHistory({
               </span>
               <span>{eventLabel(item.event)}</span>
               <span className="text-muted-foreground">
-                → {item.recipient_kind === "admin" ? "管理員" : "報修人"} {item.recipient}
+                → {item.recipient_kind === "admin" ? "收件人員" : "報修人"} {item.recipient}
               </span>
               <Badge variant="secondary" className={STATUS_STYLE[item.status]}>
                 {STATUS_LABEL[item.status]}
