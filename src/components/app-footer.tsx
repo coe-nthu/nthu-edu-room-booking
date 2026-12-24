@@ -4,9 +4,9 @@ import Link from "next/link"
 import Image from "next/image"
 import { Separator } from "@/components/ui/separator"
 
-// Set NEXT_PUBLIC_CONTACT_EMAIL to the college's own support address.
+// NEXT_PUBLIC_CONTACT_EMAIL overrides the college office address.
 const SUPPORT_EMAIL =
-  process.env.NEXT_PUBLIC_CONTACT_EMAIL || "nthu-edu-it@will-cheng.com"
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL || "kinshan.lin@mx.nthu.edu.tw"
 import { usePathname } from "next/navigation"
 
 export function AppFooter() {

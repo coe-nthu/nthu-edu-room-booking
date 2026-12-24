@@ -24,6 +24,7 @@ import {
   approveUser,
   deleteUser,
   toggleAdminRole,
+  setMaintenanceNotify,
   type AdminUser
 } from "@/app/actions/admin-users"
 import { Loader2, Trash2, Shield, ShieldOff, CheckCircle, Search, Mail, Phone, Building, User as UserIcon, Calendar } from "lucide-react"
@@ -41,6 +42,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { USER_TYPE_LABELS } from "@/lib/user-types"
 
 
@@ -50,6 +52,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
   const [isLoading, setIsLoading] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
+  const [roleTarget, setRoleTarget] = useState<AdminUser | null>(null)
 
   const loadUsers = async () => {
     try {
@@ -102,7 +105,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
       toast.success("使用者已刪除")
       await loadUsers()
     } catch {
-      toast.error("刪除失敗")
+      toast.error("刪除失敗（不能刪除自己的帳號）")
     } finally {
       setActionLoading(null)
     }
@@ -115,11 +118,26 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
       toast.success("權限已更新")
       await loadUsers()
     } catch {
+      toast.error("更新失敗（不能變更自己的管理員權限）")
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
+  const handleToggleNotify = async (user: AdminUser, enabled: boolean) => {
+    setActionLoading(user.id)
+    try {
+      await setMaintenanceNotify(user.id, enabled)
+      toast.success(`${user.full_name || user.email} 的收件通知已${enabled ? "開啟" : "關閉"}`)
+      await loadUsers()
+    } catch {
       toast.error("更新失敗")
     } finally {
       setActionLoading(null)
     }
   }
+
+  const notifyCount = users.filter((user) => user.is_approved && user.notify_maintenance).length
 
   if (isLoading) {
     return (
@@ -139,6 +157,15 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
             {searchTerm.trim() &&
               `，符合搜尋條件的有 ${filteredUsers.length} 位`}
           </div>
+          {notifyCount > 0 ? (
+            <div className="text-sm text-muted-foreground">
+              收件通知已開啟 {notifyCount} 位，有新報修時會寄 email 給這些人員
+            </div>
+          ) : (
+            <div className="text-sm font-medium text-red-600">
+              目前沒有人開啟收件通知，有新報修時不會寄信給任何處理人員
+            </div>
+          )}
         </div>
         <div className="w-full max-w-xs">
           <div className="relative">
@@ -163,6 +190,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
               <TableHead>註冊時間</TableHead>
               <TableHead>狀態</TableHead>
               <TableHead>權限</TableHead>
+              <TableHead>收件通知</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -222,6 +250,15 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
                     </Badge>
                   )}
                 </TableCell>
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  <Switch
+                    checked={user.notify_maintenance}
+                    onCheckedChange={(checked) => handleToggleNotify(user, checked)}
+                    disabled={actionLoading === user.id || (!user.is_approved && !user.notify_maintenance)}
+                    aria-label={`${user.full_name || user.email} 收件通知`}
+                    title={user.is_approved ? "有新報修時寄 email 通知" : "帳號核准後才能開啟"}
+                  />
+                </TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
                     {!user.is_approved && (
@@ -250,7 +287,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
                       variant="outline"
                       onClick={(e) => {
                         e.stopPropagation()
-                        handleToggleAdmin(user.id, user.role)
+                        setRoleTarget(user)
                       }}
                       disabled={actionLoading === user.id}
                       title={user.role === 'admin' ? "移除管理員權限" : "設為管理員"}
@@ -300,6 +337,33 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
           </TableBody>
         </Table>
       </div>
+
+      <AlertDialog open={!!roleTarget} onOpenChange={(open) => !open && setRoleTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {roleTarget?.role === 'admin' ? "確定要取消管理員權限？" : "確定要設為管理員？"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {roleTarget?.full_name || "未填寫姓名"}（{roleTarget?.email}）
+              {roleTarget?.role === 'admin'
+                ? "將無法再使用管理功能。"
+                : "將可以查看所有人的資料，並管理預約、空間與帳號。"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (roleTarget) handleToggleAdmin(roleTarget.id, roleTarget.role)
+                setRoleTarget(null)
+              }}
+            >
+              確定
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={!!selectedUser} onOpenChange={(open) => !open && setSelectedUser(null)}>
         <DialogContent className="sm:max-w-[500px]">
@@ -409,6 +473,16 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
                     )}
                   </div>
                 </div>
+
+                <div className="grid grid-cols-4 items-center gap-4">
+                  <div className="flex items-center gap-2 col-span-4 sm:col-span-1 text-sm font-medium text-muted-foreground">
+                    <Mail className="h-4 w-4" />
+                    收件通知
+                  </div>
+                  <div className="col-span-4 sm:col-span-3">
+                    {selectedUser.notify_maintenance ? "開啟（有新報修時寄 email）" : "關閉"}
+                  </div>
+                </div>
               </div>
 
               <DialogFooter className="flex-col sm:flex-row gap-2">
@@ -432,7 +506,7 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUser[] }
                       variant="outline"
                       className="flex-1 sm:flex-none"
                       onClick={() => {
-                        handleToggleAdmin(selectedUser.id, selectedUser.role)
+                        setRoleTarget(selectedUser)
                         setSelectedUser(null)
                       }}
                       disabled={actionLoading === selectedUser.id}

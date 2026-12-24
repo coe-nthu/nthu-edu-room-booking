@@ -85,7 +85,7 @@ async function deliverOnce(
   return result.ok ? ("sent" as const) : ("failed" as const);
 }
 
-/** "已受理" mail to the reporter + "有新報修" mail to admins. */
+/** "已受理" mail to the reporter + "有新報修" mail to people with 收件通知 on. */
 export async function notifyMaintenanceCreated(request: RequestForMail) {
   const client = createServiceClient();
   const number = caseNumber(request.id);
@@ -120,25 +120,28 @@ export async function notifyMaintenanceCreated(request: RequestForMail) {
     );
   }
 
-  for (const adminEmail of await getMaintenanceAdminEmails(client)) {
+  for (const { email, isAdmin } of await getMaintenanceRecipients(client)) {
     jobs.push(
       deliverOnce(client, {
         requestId: request.id,
         event: "created",
         recipientKind: "admin",
-        recipient: adminEmail,
+        recipient: email,
         build: () => ({
           subject: `【新報修】${clip(request.location, 40)}（${number}）`,
           tag: "maintenance.admin_new",
           ...renderMail({
             heading: "有新的報修案件",
-            paragraphs: ["請至報修系統管理查看並處理。"],
+            paragraphs: [isAdmin ? "請至報修系統管理查看並處理。" : "系統收到一筆新的報修，內容如下。"],
             rows: [
               ...rows.slice(0, 3),
               { label: "報修人", value: `${clip(request.applicant_name, 50)}（${clip(request.unit, 50)}）` },
               { label: "問題描述", value: clip(request.description, 300) },
             ],
-            action: { label: "前往報修系統管理", path: "/dashboard/admin/reports" },
+            // The management page is for administrators only.
+            action: isAdmin
+              ? { label: "前往報修系統管理", path: "/dashboard/admin/reports" }
+              : { label: "查看報修紀錄", path: "/dashboard/report/records" },
           }),
         }),
       }),
@@ -193,22 +196,25 @@ export async function notifyMaintenanceStatusChanged(request: RequestForMail) {
   });
 }
 
-/**
- * Who gets "new maintenance request" mails: MAINTENANCE_NOTIFY_EMAILS
- * (comma separated) if set, otherwise every admin account.
- */
-async function getMaintenanceAdminEmails(client: ServiceClient): Promise<string[]> {
-  const configured = process.env.MAINTENANCE_NOTIFY_EMAILS?.split(",")
-    .map((value) => value.trim())
-    .filter(isDeliverableAddress);
-  if (configured && configured.length > 0) return [...new Set(configured)];
+type MaintenanceRecipient = { email: string; isAdmin: boolean };
 
-  const { data: admins } = await client.from("profiles").select("id").eq("role", "admin");
-  const emails = await Promise.all(
-    (admins ?? []).map(async ({ id }) => {
+/** Approved people whose "收件通知" setting is on (人員管理). */
+async function getMaintenanceRecipients(client: ServiceClient): Promise<MaintenanceRecipient[]> {
+  const { data: people, error } = await client
+    .from("profiles")
+    .select("id, role")
+    .eq("notify_maintenance", true)
+    .eq("is_approved", true);
+  if (error) {
+    console.error("Failed to load maintenance notification recipients:", error.message);
+    return [];
+  }
+
+  const recipients = await Promise.all(
+    (people ?? []).map(async ({ id, role }) => {
       const { data } = await client.auth.admin.getUserById(id);
-      return data.user?.email ?? null;
+      return { email: data.user?.email ?? null, isAdmin: role === "admin" };
     }),
   );
-  return [...new Set(emails.filter(isDeliverableAddress))];
+  return recipients.filter((person): person is MaintenanceRecipient => isDeliverableAddress(person.email));
 }

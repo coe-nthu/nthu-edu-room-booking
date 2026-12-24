@@ -11,6 +11,7 @@ export type AdminUser = {
   email: string;
   role: string;
   is_approved: boolean;
+  notify_maintenance: boolean;
   created_at: string;
   last_sign_in_at: string | null;
   full_name: string | null;
@@ -57,7 +58,7 @@ export async function getUsers(): Promise<AdminUser[]> {
   const { data: profiles, error: profilesError } = await supabaseAdmin
     .from("profiles")
     .select(
-      "id, role, is_approved, full_name, user_type, supervisor_name, phone, department:departments(name)",
+      "id, role, is_approved, notify_maintenance, full_name, user_type, supervisor_name, phone, department:departments(name)",
     );
 
   if (profilesError) throw profilesError;
@@ -66,6 +67,7 @@ export async function getUsers(): Promise<AdminUser[]> {
     id: string;
     role: string | null;
     is_approved: boolean | null;
+    notify_maintenance: boolean | null;
     full_name: string | null;
     user_type: string | null;
     supervisor_name: string | null;
@@ -83,6 +85,7 @@ export async function getUsers(): Promise<AdminUser[]> {
       email: user.email || "",
       role: profile?.role || "user",
       is_approved: profile?.is_approved || false,
+      notify_maintenance: profile?.notify_maintenance || false,
       created_at: user.created_at,
       last_sign_in_at: user.last_sign_in_at || null,
       full_name: profile?.full_name ?? null,
@@ -139,7 +142,8 @@ export async function approveUser(userId: string, _email?: string) {
 }
 
 export async function deleteUser(userId: string) {
-  await requireAdmin();
+  const me = await requireAdmin();
+  if (me.id === userId) throw new Error("Cannot delete your own account");
   const supabaseAdmin = createServiceClient();
 
   // 1. 刪除此使用者相關的業務資料（例如預約紀錄）
@@ -171,7 +175,9 @@ export async function deleteUser(userId: string) {
 }
 
 export async function toggleAdminRole(userId: string, currentRole: string) {
-  await requireAdmin();
+  const me = await requireAdmin();
+  // Also keeps at least one administrator in the system.
+  if (me.id === userId) throw new Error("Cannot change your own role");
   const supabaseAdmin = createServiceClient();
 
   const newRole = currentRole === "admin" ? "user" : "admin";
@@ -182,5 +188,24 @@ export async function toggleAdminRole(userId: string, currentRole: string) {
     .eq("id", userId);
 
   if (error) throw error;
+  revalidatePath("/dashboard/admin/users");
+}
+
+/** Turn "new maintenance request" emails on or off for one person. */
+export async function setMaintenanceNotify(userId: string, enabled: boolean) {
+  await requireAdmin();
+  if (typeof enabled !== "boolean") throw new Error("Invalid value");
+
+  let query = createServiceClient()
+    .from("profiles")
+    .update({ notify_maintenance: enabled })
+    .eq("id", userId);
+  // The emails contain reporter details: approved accounts only.
+  if (enabled) query = query.eq("is_approved", true);
+
+  const { data, error } = await query.select("id");
+  if (error) throw error;
+  if (!data || data.length === 0) throw new Error("User not found or not approved");
+
   revalidatePath("/dashboard/admin/users");
 }
